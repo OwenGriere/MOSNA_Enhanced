@@ -337,7 +337,13 @@ impl Iterator for Incident<'_> {
 /// onto `0..n_rows`. Stateless, so a draw is the same whichever thread makes it
 /// and whatever was drawn before; the bias of the multiply-shift is below
 /// `n_rows / 2^64`, nothing next to the sampling noise it feeds.
-fn negative_sample(seed: u64, epoch: usize, edge: usize, draw: usize, n_rows: usize) -> usize {
+pub(crate) fn negative_sample(
+    seed: u64,
+    epoch: usize,
+    edge: usize,
+    draw: usize,
+    n_rows: usize,
+) -> usize {
     let mut x = seed
         ^ (epoch as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ (edge as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)

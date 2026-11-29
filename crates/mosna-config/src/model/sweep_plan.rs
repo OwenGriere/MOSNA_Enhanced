@@ -91,7 +91,8 @@ impl Recomputes {
 pub fn stage_rank(key: &str) -> u8 {
     match key {
         "order" | "stat_funcs" => 0,
-        "reducer_type" | "n_neighbors" | "dim_clust" | "min_dist" | "metric" | "init" => 1,
+        "reducer_type" | "n_neighbors" | "dim_clust" | "min_dist" | "metric" | "umap_mode"
+        | "n_pcs" => 1,
         _ => 2,
     }
 }

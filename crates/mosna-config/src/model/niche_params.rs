@@ -47,35 +47,52 @@ pub const IMPLEMENTED_CLUSTERERS: &[&str] = &["leiden", "gmm", "spectral"];
 /// The reducers, on the same terms.
 pub const IMPLEMENTED_REDUCERS: &[&str] = &["umap", "none"];
 
-/// The starting layouts UMAP can be given, on the same terms.
-pub const IMPLEMENTED_UMAP_INITS: &[&str] = &["pca", "spectral"];
+/// The UMAP implementations a reduction can reproduce, on the same terms.
+pub const IMPLEMENTED_UMAP_MODES: &[&str] = &["umap-learn", "seurat"];
 
-/// Starting layout of the UMAP reduction (`init`).
+/// Principal components the Seurat mode reduces when the configuration does
+/// not say — the `dims = 1:30` of Seurat's own vignettes.
+pub const DEFAULT_N_PCS: usize = 30;
+
+/// Which implementation of UMAP the reduction reproduces (`umap_mode`).
 ///
-/// Read only when `reducer_type` is `umap`.
+/// Read only when `reducer_type` is `umap`. It replaces the former `init` key:
+/// each mode starts the layout the way its implementation does, so the start
+/// is no longer a choice of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum UmapInit {
-    /// The leading principal components of the features — the default, and
-    /// what every configuration written before the key existed ran with.
+pub enum UmapMode {
+    /// umap-learn, as `mosna/clustering.py` calls it, on the features
+    /// themselves, with its own default start — the spectral one.
     #[default]
-    Pca,
-    /// The eigenvectors of the normalised Laplacian of the fuzzy graph —
-    /// umap-learn's `init='spectral'`, its own default.
-    Spectral,
+    UmapLearn,
+    /// Seurat: `ScaleData`, `RunPCA`, then `RunUMAP` through uwot on the first
+    /// `n_pcs` components.
+    Seurat,
 }
 
-impl UmapInit {
+impl UmapMode {
     pub fn parse(s: &str) -> Self {
         match s {
-            "spectral" => UmapInit::Spectral,
-            _ => UmapInit::Pca,
+            "seurat" => UmapMode::Seurat,
+            _ => UmapMode::UmapLearn,
         }
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
-            UmapInit::Pca => "pca",
-            UmapInit::Spectral => "spectral",
+            UmapMode::UmapLearn => "umap-learn",
+            UmapMode::Seurat => "seurat",
+        }
+    }
+
+    /// The implementation's own defaults for `n_neighbors`, `metric` and
+    /// `min_dist`, which the interface fills in when the mode is chosen:
+    /// `umap.UMAP()`'s 15, `euclidean` and 0.1, and `RunUMAP`'s 30, `cosine`
+    /// and 0.3.
+    pub fn defaults(self) -> (usize, &'static str, f64) {
+        match self {
+            UmapMode::UmapLearn => (15, "euclidean", 0.1),
+            UmapMode::Seurat => (30, "cosine", 0.3),
         }
     }
 }
@@ -214,8 +231,10 @@ pub struct NicheParams {
     pub normalize: Normalize,
     pub n_neighbors: usize,
     pub min_dist: f64,
-    /// Starting layout of the UMAP reduction.
-    pub init: UmapInit,
+    /// Which implementation of UMAP the reduction reproduces.
+    pub umap_mode: UmapMode,
+    /// Principal components the Seurat mode reduces.
+    pub n_pcs: usize,
     pub dim_clust: usize,
     pub k_cluster: usize,
     pub n_clusters: usize,
@@ -239,7 +258,8 @@ impl NicheParams {
             normalize: Normalize::parse(&get_str_or(section, "normalize", "total")),
             n_neighbors: get_int_or(section, "n_neighbors", 15).max(2) as usize,
             min_dist: get_float_or(section, "min_dist", 0.0),
-            init: UmapInit::parse(&get_str_or(section, "init", "pca")),
+            umap_mode: UmapMode::parse(&get_str_or(section, "umap_mode", "umap-learn")),
+            n_pcs: get_int_or(section, "n_pcs", DEFAULT_N_PCS as i64).max(1) as usize,
             dim_clust: get_int_or(section, "dim_clust", 2).max(1) as usize,
             k_cluster: get_int_or(section, "k_cluster", 8).max(1) as usize,
             n_clusters: get_int_or(section, "n_clusters", 15).max(1) as usize,
@@ -341,23 +361,25 @@ impl NicheParams {
         names
     }
 
-    /// Directory name encoding the reduction settings, matching
-    /// `clustering.py::make_reducer_name` so that cached embeddings computed by
-    /// either implementation are found by the other.
+    /// Directory name encoding the reduction settings:
+    /// `clustering.py::make_reducer_name`, followed by the mode.
     ///
-    /// `init` is appended only when it is not the default: the Python has no
-    /// such key, and a `pca` run keeps the name it has always had.
+    /// The mode is always appended, and `n_pcs` with the Seurat one. Without
+    /// it the umap-learn mode would land on the Python name — which is also
+    /// the name every earlier run of this port used, when it started from a
+    /// PCA layout — and a cached embedding computed that way would be found
+    /// and taken for a spectral one.
     pub fn reducer_name(&self) -> String {
         match self.reducer_type {
             ReducerType::Umap => format!(
-                "reducer-umap_dim-{}_nneigh-{}_metric-{}_min_dist-{}{}",
+                "reducer-umap_dim-{}_nneigh-{}_metric-{}_min_dist-{}_mode-{}",
                 self.dim_clust,
                 self.n_neighbors,
                 self.metric.as_str(),
                 format_python_float(self.min_dist),
-                match self.init {
-                    UmapInit::Pca => String::new(),
-                    other => format!("_init-{}", other.as_str()),
+                match self.umap_mode {
+                    UmapMode::UmapLearn => "umap-learn".to_string(),
+                    UmapMode::Seurat => format!("seurat_npcs-{}", self.n_pcs),
                 },
             ),
             ReducerType::None => "reducer-none".to_string(),
@@ -438,11 +460,12 @@ impl NicheParams {
                     "metric": self.metric.as_str(),
                     "min_dist": self.min_dist,
                 });
-                // Recorded only when it departs from the default, so that every
-                // run made before `init` existed — all of them `pca` — keeps
-                // its identity and its run numbers.
-                if self.init != UmapInit::Pca {
-                    settings["init"] = serde_json::json!(self.init.as_str());
+                // Always recorded: no mode computes what the runs made before
+                // the key existed did — they started from a PCA layout — so a
+                // run must never be taken for one of those.
+                settings["umap_mode"] = serde_json::json!(self.umap_mode.as_str());
+                if self.umap_mode == UmapMode::Seurat {
+                    settings["n_pcs"] = serde_json::json!(self.n_pcs);
                 }
                 settings
             }
@@ -644,7 +667,7 @@ mod tests {
         );
         assert_eq!(
             p.reducer_name(),
-            "reducer-umap_dim-2_nneigh-20_metric-manhattan_min_dist-0.0"
+            "reducer-umap_dim-2_nneigh-20_metric-manhattan_min_dist-0.0_mode-umap-learn"
         );
     }
 
@@ -860,26 +883,47 @@ mod tests {
         assert_eq!(p.clustering_parameters(Some(72))["k_cluster"], 71);
     }
 
-    /// `init` defaults to `pca`, and only `spectral` changes the reduction's name
-    /// and identity — so every run made before the key existed keeps both.
+    /// `umap_mode` defaults to umap-learn, is always part of the reduction's
+    /// name and identity, and brings `n_pcs` with it in the Seurat mode only.
     #[test]
-    fn init_is_pca_unless_asked_and_named_only_when_not() {
+    fn umap_mode_defaults_to_umap_learn_and_is_always_named() {
         let default = params("reducer_type: umap\nn_neighbors: 20\n");
-        let pca = params("reducer_type: umap\nn_neighbors: 20\ninit: pca\n");
-        let spectral = params("reducer_type: umap\nn_neighbors: 20\ninit: spectral\n");
+        let learn = params("reducer_type: umap\nn_neighbors: 20\numap_mode: umap-learn\n");
+        let seurat = params("reducer_type: umap\nn_neighbors: 20\numap_mode: seurat\nn_pcs: 12\n");
 
-        assert_eq!(default.init, UmapInit::Pca);
-        assert_eq!(spectral.init, UmapInit::Spectral);
-        assert_eq!(default.reducer_name(), pca.reducer_name());
-        assert!(!pca.reducer_name().contains("init"));
-        assert!(spectral.reducer_name().ends_with("_init-spectral"));
+        assert_eq!(default.umap_mode, UmapMode::UmapLearn);
+        assert_eq!(default.n_pcs, DEFAULT_N_PCS);
+        assert_eq!(seurat.umap_mode, UmapMode::Seurat);
+        assert_eq!(seurat.n_pcs, 12);
 
+        assert_eq!(default.reducer_name(), learn.reducer_name());
+        assert!(learn.reducer_name().ends_with("_mode-umap-learn"));
+        assert!(seurat.reducer_name().ends_with("_mode-seurat_npcs-12"));
+
+        assert_eq!(learn.reduction_parameters(None)["umap_mode"], "umap-learn");
+        assert!(learn.reduction_parameters(None).get("n_pcs").is_none());
+        assert_eq!(seurat.reduction_parameters(None)["umap_mode"], "seurat");
+        assert_eq!(seurat.reduction_parameters(None)["n_pcs"], 12);
+    }
+
+    /// A configuration still carrying the former `init` key reads as the
+    /// default mode: the key is ignored rather than refused.
+    #[test]
+    fn a_leftover_init_key_is_ignored() {
+        let old = params("reducer_type: umap\nn_neighbors: 20\ninit: pca\n");
+        let new = params("reducer_type: umap\nn_neighbors: 20\n");
+        assert_eq!(old.reducer_name(), new.reducer_name());
         assert_eq!(
-            default.reduction_parameters(None),
-            pca.reduction_parameters(None)
+            old.reduction_parameters(None),
+            new.reduction_parameters(None)
         );
-        assert!(pca.reduction_parameters(None).get("init").is_none());
-        assert_eq!(spectral.reduction_parameters(None)["init"], "spectral");
+    }
+
+    /// The defaults each mode fills in are its implementation's own.
+    #[test]
+    fn each_mode_carries_its_implementations_defaults() {
+        assert_eq!(UmapMode::UmapLearn.defaults(), (15, "euclidean", 0.1));
+        assert_eq!(UmapMode::Seurat.defaults(), (30, "cosine", 0.3));
     }
 
     /// A cohort too small for even two neighbours still asks for two, which is

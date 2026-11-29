@@ -40,7 +40,7 @@
 use std::collections::BTreeSet;
 
 use mosna_config::model::niche_params::{
-    IMPLEMENTED_CLUSTERERS, IMPLEMENTED_REDUCERS, IMPLEMENTED_UMAP_INITS,
+    IMPLEMENTED_CLUSTERERS, IMPLEMENTED_REDUCERS, IMPLEMENTED_UMAP_MODES,
 };
 use mosna_config::RawConfig;
 
@@ -397,9 +397,8 @@ impl Plan {
 pub fn stage_of(key: &str) -> Stage {
     match key {
         "order" | "stat_funcs" => Stage::Aggregation,
-        "reducer_type" | "n_neighbors" | "dim_clust" | "min_dist" | "metric" | "init" => {
-            Stage::Reduction
-        }
+        "reducer_type" | "n_neighbors" | "dim_clust" | "min_dist" | "metric" | "umap_mode"
+        | "n_pcs" => Stage::Reduction,
         _ => Stage::Clustering,
     }
 }
@@ -583,7 +582,8 @@ pub fn sweepable(stage: Stage) -> &'static [(&'static str, Sampling)] {
                 "metric",
                 Sampling::Choice(&["euclidean", "manhattan", "cosine"]),
             ),
-            ("init", Sampling::Choice(IMPLEMENTED_UMAP_INITS)),
+            ("umap_mode", Sampling::Choice(IMPLEMENTED_UMAP_MODES)),
+            ("n_pcs", Sampling::Integer),
         ],
         Stage::Clustering => &[
             // The one parameter that is genuinely multiplicative: 0.005 to 0.05
@@ -639,6 +639,7 @@ pub fn default_ceiling(key: &str) -> &'static str {
         "n_neighbors" => "30",
         "n_clusters" => "20",
         "k_cluster" => "20",
+        "n_pcs" => "50",
         _ => "10",
     }
 }
@@ -652,7 +653,8 @@ pub fn default_for(key: &str) -> &'static str {
         "dim_clust" => "2",
         "min_dist" => "0.0",
         "metric" => "euclidean",
-        "init" => "pca",
+        "umap_mode" => "umap-learn",
+        "n_pcs" => "30",
         "resolution" => "0.005",
         "k_cluster" => "8",
         "n_clusters" => "15",
@@ -1135,8 +1137,29 @@ impl SweepForm {
     /// `n_neighbors` is not among them. It caps leiden's graph degree through
     /// `effective_k_cluster`, so it still decides something with no reduction
     /// at all — which is the judgement the main interface already makes.
+    ///
+    /// `n_pcs` is also inert while only the umap-learn mode is chosen: that
+    /// mode reduces the features themselves, with no principal components.
     pub fn is_inert(&self, key: &str) -> bool {
-        matches!(key, "dim_clust" | "min_dist" | "metric" | "init") && self.reduction_is_inert()
+        match key {
+            "dim_clust" | "min_dist" | "metric" | "umap_mode" => self.reduction_is_inert(),
+            "n_pcs" => self.reduction_is_inert() || self.only_umap_learn(),
+            _ => false,
+        }
+    }
+
+    /// Whether the mode axis picks umap-learn and nothing else.
+    fn only_umap_learn(&self) -> bool {
+        let Some(axis) = self.shared.iter().find(|a| a.key == "umap_mode") else {
+            return false;
+        };
+        let picked: Vec<&str> = axis
+            .choices
+            .iter()
+            .filter(|(_, picked)| *picked)
+            .map(|(name, _)| name.as_str())
+            .collect();
+        picked == ["umap-learn"]
     }
 
     /// The plan as the form currently reads.

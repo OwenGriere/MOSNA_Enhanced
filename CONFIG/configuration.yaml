@@ -41,7 +41,8 @@ Niche Analysis:
     n_neighbors: 20
     metric: manhattan
     min_dist: 0.0
-    init: pca
+    umap_mode: umap-learn
+    n_pcs: 30
     clusterer_type: gmm
     k_cluster: 20
     n_clusters: 6
@@ -57,7 +58,8 @@ Niche Analysis:
     n_neighbors: 20
     metric: cosine
     min_dist: 0.0
-    init: pca
+    umap_mode: umap-learn
+    n_pcs: 30
     clusterer_type: gmm
     k_cluster: 20
     n_clusters: 7

@@ -8,7 +8,7 @@ use serde_yaml::Value;
 use crate::error::{ConfigError, Result};
 use crate::model::niche_params::{
     split_stat_list, IMPLEMENTED_CLUSTERERS, IMPLEMENTED_REDUCERS, IMPLEMENTED_STAT_FUNCS,
-    IMPLEMENTED_UMAP_INITS,
+    IMPLEMENTED_UMAP_MODES,
 };
 use crate::section;
 use crate::value::type_name::type_name;
@@ -237,11 +237,21 @@ fn assert_niche_subsection(c: &Value) -> Result<()> {
     require_one_of(c, "metric", &["manhattan", "euclidean", "cosine"])?;
 
     // Optional: a configuration written before the key existed has none, and
-    // runs with `pca`, the default.
-    match c.get("init") {
+    // runs with umap-learn, the default. The former `init` key is no longer
+    // read: each mode starts its layout the way its implementation does.
+    match c.get("umap_mode") {
         None | Some(Value::Null) => {}
-        Some(Value::String(_)) => require_one_of(c, "init", IMPLEMENTED_UMAP_INITS)?,
-        Some(_) => return Err(ConfigError::assertion("init must be str")),
+        Some(Value::String(_)) => require_one_of(c, "umap_mode", IMPLEMENTED_UMAP_MODES)?,
+        Some(_) => return Err(ConfigError::assertion("umap_mode must be str")),
+    }
+    match c.get("n_pcs") {
+        None | Some(Value::Null) => {}
+        Some(value) if value.as_i64().is_some_and(|n| n >= 1) => {}
+        Some(_) => {
+            return Err(ConfigError::assertion(
+                "n_pcs must be an integer of at least 1",
+            ))
+        }
     }
 
     // Numbers, not floats. `min_dist: 0` is the first value of any sweep that
@@ -647,17 +657,20 @@ normalize: all
     }
 
     #[test]
-    fn init_is_optional_and_limited_to_pca_or_spectral() {
+    fn umap_mode_and_n_pcs_are_optional_and_checked() {
         let base = niche_subsection_yaml();
         let check = |yaml: &str| {
             let value: Value = serde_yaml::from_str(yaml).unwrap();
             assert_niche_subsection(&value)
         };
-        assert!(check(&base).is_ok(), "absent: pca");
-        assert!(check(&format!("{base}init: pca\n")).is_ok());
+        assert!(check(&base).is_ok(), "absent: umap-learn");
+        assert!(check(&format!("{base}umap_mode: umap-learn\n")).is_ok());
+        assert!(check(&format!("{base}umap_mode: seurat\nn_pcs: 30\n")).is_ok());
+        assert!(check(&format!("{base}umap_mode: uwot\n")).is_err());
+        assert!(check(&format!("{base}umap_mode: 3\n")).is_err());
+        assert!(check(&format!("{base}n_pcs: 0\n")).is_err());
+        assert!(check(&format!("{base}n_pcs: ten\n")).is_err());
+        // The former key is ignored, whatever it holds.
         assert!(check(&format!("{base}init: spectral\n")).is_ok());
-        assert!(check(&format!("{base}init: none\n")).is_err());
-        assert!(check(&format!("{base}init: random\n")).is_err());
-        assert!(check(&format!("{base}init: 3\n")).is_err());
     }
 }

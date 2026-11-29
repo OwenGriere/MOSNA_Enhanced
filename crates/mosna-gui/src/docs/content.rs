@@ -1147,20 +1147,44 @@ fn parameters() -> Chapter {
                                  tighter groups.",
                                 "À quel point les points peuvent se tasser dans la projection. \
                                  Plus petit donne des groupes plus serrés.")),
-                            Row::new("init", "string", T::new(
-                                "Starting layout of UMAP: pca (default), the leading principal \
-                                 components of the features; or spectral, the eigenvectors of \
-                                 the normalised Laplacian of the UMAP graph, which is \
-                                 umap-learn's own default and takes longer to compute. \
-                                 Optional: a configuration without it runs with pca. Ignored \
-                                 when reducer_type is none.",
-                                "Disposition de départ d'UMAP : pca (par défaut), les \
-                                 premières composantes principales des caractéristiques ; ou \
-                                 spectral, les vecteurs propres du laplacien normalisé du \
-                                 graphe d'UMAP, qui est le défaut de umap-learn et prend plus \
-                                 de temps à calculer. Facultatif : une configuration sans \
-                                 cette clé tourne avec pca. Ignoré quand reducer_type vaut \
-                                 none.")),
+                            Row::new("umap_mode", "string", T::new(
+                                "Which UMAP implementation is reproduced. umap-learn \
+                                 (default): Python's umap-learn on the features themselves, \
+                                 starting from the spectral layout, its own default. seurat: \
+                                 R Seurat's chain — ScaleData (centre, scale, clip at 10), \
+                                 PCA, then RunUMAP with uwot on the first n_pcs components: \
+                                 Annoy neighbours (exact below 4096 cells for euclidean), \
+                                 spectral start or scaled PCA when the graph is disconnected, \
+                                 uwot's gradient descent, result centred. Choosing a mode in \
+                                 the interface fills n_neighbors, metric and min_dist with \
+                                 that implementation's defaults: 15, euclidean, 0.1 for \
+                                 umap-learn; 30, cosine, 0.3 for Seurat. Optional: a \
+                                 configuration without it runs with umap-learn. The former \
+                                 init key is ignored. Ignored when reducer_type is none.",
+                                "Implémentation d'UMAP reproduite. umap-learn (par défaut) : \
+                                 umap-learn de Python sur les caractéristiques elles-mêmes, \
+                                 avec la disposition spectrale de départ, son propre défaut. \
+                                 seurat : la chaîne de Seurat sous R — ScaleData (centrage, \
+                                 réduction, plafond à 10), ACP, puis RunUMAP avec uwot sur les \
+                                 n_pcs premières composantes : voisins par Annoy (exacts sous \
+                                 4096 cellules en euclidien), départ spectral ou ACP réduite \
+                                 quand le graphe n'est pas connexe, descente de gradient \
+                                 d'uwot, résultat centré. Choisir un mode dans l'interface \
+                                 remplit n_neighbors, metric et min_dist avec les défauts de \
+                                 cette implémentation : 15, euclidean, 0.1 pour umap-learn ; \
+                                 30, cosine, 0.3 pour Seurat. Facultatif : une configuration \
+                                 sans cette clé tourne avec umap-learn. L'ancienne clé init \
+                                 est ignorée. Ignoré quand reducer_type vaut none.")),
+                            Row::new("n_pcs", "int", T::new(
+                                "Seurat mode only: the number of principal components UMAP is \
+                                 run on, RunUMAP's dims = 1:n_pcs (default 30). Capped at 50 \
+                                 and at the number of features minus one, as RunPCA computes \
+                                 no more. Ignored in umap-learn mode.",
+                                "Mode seurat uniquement : nombre de composantes principales \
+                                 sur lesquelles tourne UMAP, le dims = 1:n_pcs de RunUMAP \
+                                 (30 par défaut). Plafonné à 50 et au nombre de \
+                                 caractéristiques moins un, RunPCA n'en calculant pas plus. \
+                                 Ignoré en mode umap-learn.")),
                             Row::new("dim_clust", "int", T::new(
                                 "Number of dimensions kept after reduction, for clustering.",
                                 "Nombre de dimensions conservées après réduction, pour le \

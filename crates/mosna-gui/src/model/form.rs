@@ -1,6 +1,7 @@
 //! The Parameters panel's layout — port of `ParametersPanel._add_section_tab`,
 //! `_add_niche_general_tab` and `_add_niche_subsection_tab`.
 
+use mosna_config::model::niche_params::{UmapMode, DEFAULT_N_PCS};
 use mosna_config::model::tysserand::{
     DEFAULT_TRIM_DISTANCE_RATIO, DEFAULT_TRIM_MIN_DISTANCE, DEFAULT_TRIM_NUMBER_OF_EDGES,
     TRIM_DISTANCE, TRIM_DISTANCE_RATIO, TRIM_KEYS, TRIM_MIN_DISTANCE, TRIM_NUMBER_OF_EDGES,
@@ -35,8 +36,14 @@ const NICHE_REDUCTION_KEYS: &[&str] = &[
     "n_neighbors",
     "metric",
     "min_dist",
-    "init",
+    "umap_mode",
+    "n_pcs",
 ];
+
+/// Keys a niche sub-section no longer reads, dropped from the form and from
+/// the file it writes back: `init` gave way to `umap_mode`, each mode starting
+/// its layout the way its implementation does.
+const RETIRED_NICHE_KEYS: &[&str] = &["init"];
 const NICHE_CLUSTERING_KEYS: &[&str] = &[
     "clusterer_type",
     "k_cluster",
@@ -173,6 +180,43 @@ impl Form {
         self.set_text(section, tab, "reducer_type", reducer);
     }
 
+    /// Choose the UMAP mode of a niche sub-section, and fill `n_neighbors`,
+    /// `metric` and `min_dist` with that implementation's own defaults —
+    /// umap-learn's 15, `euclidean`, 0.1, Seurat's 30, `cosine`, 0.3. They
+    /// stay editable afterwards; choosing a mode is only where they start.
+    pub fn set_umap_mode(&mut self, section: &str, tab: &str, mode: &str) {
+        if let Some(field) = self.field_mut(section, tab, "umap_mode") {
+            field.set_text(mode);
+        }
+        self.apply_umap_mode_defaults(section, tab);
+    }
+
+    /// Fill `n_neighbors`, `metric` and `min_dist` from the mode the tab
+    /// currently shows. What the panel calls once the user picked a mode in
+    /// place.
+    pub fn apply_umap_mode_defaults(&mut self, section: &str, tab: &str) {
+        let Some(mode) = self
+            .field(section, tab, "umap_mode")
+            .and_then(|f| f.choice())
+            .map(UmapMode::parse)
+        else {
+            return;
+        };
+        let (n_neighbors, metric, min_dist) = mode.defaults();
+        let n_neighbors = n_neighbors.to_string();
+        let min_dist = format!("{min_dist:?}");
+        for (key, value) in [
+            ("n_neighbors", n_neighbors.as_str()),
+            ("metric", metric),
+            ("min_dist", min_dist.as_str()),
+        ] {
+            if let Some(field) = self.field_mut(section, tab, key) {
+                field.set_text(value);
+            }
+        }
+        self.refresh_enablement();
+    }
+
     /// Re-apply the conditional enabling after the panel changed a field in
     /// place.
     ///
@@ -227,6 +271,7 @@ impl Form {
                         }
                     }
                 }
+                drop_retired(config, &section.name, &tab.name);
             }
         }
     }
@@ -262,6 +307,7 @@ impl Form {
                 }
             }
         }
+        drop_retired(config, &section_state.name, &tab_state.name);
     }
 
     /// Grey out the parameters the chosen algorithms do not use.
@@ -271,8 +317,9 @@ impl Form {
     /// them all editable would invite the user to set something with no effect.
     ///
     /// The reduction picker does the same for its own box. `dim_clust`,
-    /// `min_dist`, `metric` and `init` are read by the reducer alone, so
-    /// `reducer_type: none` retires them. `n_neighbors` is not: it also caps
+    /// `min_dist`, `metric`, `umap_mode` and `n_pcs` are read by the reducer
+    /// alone, so `reducer_type: none` retires them; `n_pcs` is also retired by
+    /// the umap-learn mode, which reduces the features themselves. `n_neighbors` is not: it also caps
     /// leiden's graph degree through `effective_k_cluster`, so it stays
     /// editable with no reducer at all.
     ///
@@ -294,6 +341,7 @@ impl Form {
                 };
                 let algorithm = chosen("clusterer_type");
                 let reducer = chosen("reducer_type");
+                let mode = chosen("umap_mode");
 
                 // The trimming box belongs to Delaunay: shown with it, hidden
                 // with knn. Neutral, like the rules below, when there is no
@@ -323,7 +371,9 @@ impl Form {
                             "resolution" => is(&algorithm, &["leiden"]),
                             "n_clusters" => is(&algorithm, &["gmm", "spectral"]),
                             "min_cluster_size" => is(&algorithm, &["hdbscan"]),
-                            "dim_clust" | "min_dist" | "metric" | "init" => reduces,
+                            "dim_clust" | "min_dist" | "metric" | "umap_mode" => reduces,
+                            // Only Seurat reduces principal components first.
+                            "n_pcs" => reduces && is(&mode, &["seurat"]),
                             _ => true,
                         };
                     }
@@ -343,6 +393,22 @@ fn set_nested(config: &mut RawConfig, section: &str, tab: &str, key: &str, value
         .or_insert_with(|| Value::Mapping(Default::default()));
     if let Value::Mapping(inner) = entry {
         inner.insert(Value::String(key.to_string()), value);
+    }
+}
+
+/// Remove the keys a niche sub-section no longer reads, so a configuration
+/// saved from the form does not carry them on.
+fn drop_retired(config: &mut RawConfig, section: &str, tab: &str) {
+    if section != "Niche Analysis" || tab == "General" {
+        return;
+    }
+    let Value::Mapping(map) = config.section_mut(section) else {
+        return;
+    };
+    if let Some(Value::Mapping(inner)) = map.get_mut(Value::String(tab.to_string())) {
+        for key in RETIRED_NICHE_KEYS {
+            inner.remove(Value::String((*key).to_string()));
+        }
     }
 }
 
@@ -401,20 +467,33 @@ fn build_section(name: &str, body: &Value) -> Section {
             .filter_map(|(k, v)| Some((k.as_str()?.to_string(), v.clone())))
             .collect();
 
-        // `init` is optional in the configuration: one written before the key
-        // existed has none and runs with `pca`. The box still shows it, filled
-        // with that default and placed after `min_dist`, so it can be changed
-        // without editing the file — the same treatment as the trimming keys.
+        // `umap_mode` and `n_pcs` are optional in the configuration: one
+        // written before the keys existed has neither and runs with umap-learn.
+        // The box still shows both, filled with their defaults and placed after
+        // `min_dist`, so they can be changed without editing the file — the
+        // same treatment as the trimming keys. The retired `init` goes.
         let is_niche_tab = is_niche && (sub_name == "Aggregated nodes" || sub_name == "Per sample");
-        if is_niche_tab
-            && entries.iter().any(|(key, _)| key == "reducer_type")
-            && !entries.iter().any(|(key, _)| key == "init")
-        {
-            let at = entries
-                .iter()
-                .position(|(key, _)| key == "min_dist")
-                .map_or(entries.len(), |i| i + 1);
-            entries.insert(at, ("init".to_string(), Value::String("pca".to_string())));
+        if is_niche_tab {
+            entries.retain(|(key, _)| !RETIRED_NICHE_KEYS.contains(&key.as_str()));
+        }
+        if is_niche_tab && entries.iter().any(|(key, _)| key == "reducer_type") {
+            let defaults: [(&str, Value); 2] = [
+                (
+                    "umap_mode",
+                    Value::String(UmapMode::default().as_str().to_string()),
+                ),
+                ("n_pcs", Value::Number((DEFAULT_N_PCS as u64).into())),
+            ];
+            for (key, default) in defaults {
+                if entries.iter().any(|(k, _)| k == key) {
+                    continue;
+                }
+                let at = entries
+                    .iter()
+                    .rposition(|(k, _)| k == "min_dist" || k == "umap_mode")
+                    .map_or(entries.len(), |i| i + 1);
+                entries.insert(at, (key.to_string(), default));
+            }
         }
 
         let groups = if is_niche && (sub_name == "Aggregated nodes" || sub_name == "Per sample") {
@@ -807,6 +886,128 @@ Niche Analysis:
             Some(&Value::String("none".into())),
             "`none` must stay the name of a reducer, not become a missing value"
         );
+    }
+
+    /// A configuration from before `umap_mode` — with or without the retired
+    /// `init` — opens on umap-learn and 30 components, after `min_dist`, and
+    /// saving it drops `init` and writes both keys out.
+    #[test]
+    fn an_old_configuration_is_shown_and_saved_with_the_mode() {
+        let old = SAMPLE.replace("    min_dist: 0.0\n", "    min_dist: 0.0\n    init: pca\n");
+        let original = RawConfig::from_yaml_str(&old).unwrap();
+        let form = Form::from_config(&original);
+        let (section, tab) = ("Niche Analysis", "Aggregated nodes");
+
+        assert!(form.field(section, tab, "init").is_none());
+        assert_eq!(
+            form.field(section, tab, "umap_mode")
+                .and_then(|f| f.choice()),
+            Some("umap-learn")
+        );
+        assert_eq!(text_of_in(&form, section, tab, "n_pcs"), "30");
+        let reduction: Vec<&str> = form.sections[1].tabs[1].groups[0]
+            .fields
+            .iter()
+            .map(|f| f.key.as_str())
+            .collect();
+        assert_eq!(
+            reduction,
+            [
+                "reducer_type",
+                "dim_clust",
+                "n_neighbors",
+                "metric",
+                "min_dist",
+                "umap_mode",
+                "n_pcs"
+            ]
+        );
+
+        let mut saved = original.clone();
+        form.apply_to(&mut saved);
+        let aggregated = saved.section(section).unwrap().get(tab).unwrap();
+        assert!(
+            aggregated.get("init").is_none(),
+            "the retired key is dropped"
+        );
+        assert_eq!(
+            aggregated.get("umap_mode"),
+            Some(&Value::String("umap-learn".into()))
+        );
+        assert_eq!(aggregated.get("n_pcs").and_then(Value::as_i64), Some(30));
+
+        // Writing one tab back drops it too.
+        let mut one_tab = original.clone();
+        form.apply_tab_to(&mut one_tab, section, tab);
+        assert!(one_tab
+            .section(section)
+            .unwrap()
+            .get(tab)
+            .unwrap()
+            .get("init")
+            .is_none());
+    }
+
+    /// `n_pcs` is for Seurat alone; the mode itself follows the reducer.
+    #[test]
+    fn n_pcs_is_editable_in_the_seurat_mode_only() {
+        let mut form = form();
+        let (section, tab) = ("Niche Analysis", "Aggregated nodes");
+        assert!(form.is_enabled(section, tab, "umap_mode"));
+        assert!(!form.is_enabled(section, tab, "n_pcs"));
+
+        form.set_umap_mode(section, tab, "seurat");
+        assert!(form.is_enabled(section, tab, "n_pcs"));
+
+        form.set_reducer(section, tab, "none");
+        assert!(!form.is_enabled(section, tab, "umap_mode"));
+        assert!(!form.is_enabled(section, tab, "n_pcs"));
+    }
+
+    /// Choosing a mode fills `n_neighbors`, `metric` and `min_dist` with that
+    /// implementation's defaults, and they can be changed afterwards.
+    #[test]
+    fn choosing_a_mode_fills_in_its_defaults() {
+        let mut form = form();
+        let (section, tab) = ("Niche Analysis", "Aggregated nodes");
+
+        form.set_umap_mode(section, tab, "seurat");
+        assert_eq!(text_of_in(&form, section, tab, "n_neighbors"), "30");
+        assert_eq!(
+            form.field(section, tab, "metric").and_then(|f| f.choice()),
+            Some("cosine")
+        );
+        assert_eq!(text_of_in(&form, section, tab, "min_dist"), "0.3");
+
+        form.set_text(section, tab, "n_neighbors", "50");
+        assert_eq!(text_of_in(&form, section, tab, "n_neighbors"), "50");
+
+        form.set_umap_mode(section, tab, "umap-learn");
+        assert_eq!(text_of_in(&form, section, tab, "n_neighbors"), "15");
+        assert_eq!(
+            form.field(section, tab, "metric").and_then(|f| f.choice()),
+            Some("euclidean")
+        );
+        assert_eq!(text_of_in(&form, section, tab, "min_dist"), "0.1");
+
+        let mut saved = RawConfig::from_yaml_str(SAMPLE).unwrap();
+        form.apply_to(&mut saved);
+        let aggregated = saved.section(section).unwrap().get(tab).unwrap();
+        assert_eq!(
+            aggregated.get("n_neighbors").and_then(Value::as_i64),
+            Some(15)
+        );
+        assert_eq!(
+            aggregated.get("min_dist").and_then(Value::as_f64),
+            Some(0.1)
+        );
+    }
+
+    fn text_of_in(form: &Form, section: &str, tab: &str, key: &str) -> String {
+        match &form.field(section, tab, key).unwrap().kind {
+            crate::model::field::FieldKind::Text { text } => text.clone(),
+            other => panic!("`{key}` is not a text field: {other:?}"),
+        }
     }
 
     /// `n_neighbors` is not the reducer's alone: `effective_k_cluster` caps
