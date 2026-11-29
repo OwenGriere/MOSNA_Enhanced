@@ -1,6 +1,6 @@
 //! The mark in the top-left corner, saying which implementation is running.
 //!
-//! Two applications share this working directory, this configuration file and
+//! Two applications share this output directory, this configuration file and
 //! very nearly this interface: this one runs the Rust pipeline, the other
 //! drives the original Python analyses. They are told apart at a glance by the
 //! badge here — a Rust cog in this one, a Python mark in the other — which
@@ -79,7 +79,7 @@ mod tests {
     use super::*;
 
     /// Every shape stays inside the square the badge was given: one that did
-    /// not would be painted over the working-directory caption beside it.
+    /// not would be painted over the output-directory caption beside it.
     #[test]
     fn the_mark_stays_inside_its_square() {
         let ctx = egui::Context::default();

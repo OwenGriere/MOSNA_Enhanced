@@ -102,7 +102,7 @@ pub fn stage_rank(key: &str) -> u8 {
 pub struct SweepPlan {
     /// When the plan was written, as the interface spells it. Only shown.
     pub created: String,
-    /// The working directory the runs read their networks from and write into.
+    /// The output directory the runs read their networks from and write into.
     pub working_dir: PathBuf,
     /// The sub-directory of `Niche_Analysis` the results go to.
     pub results_in: String,
@@ -292,7 +292,7 @@ impl SweepPlan {
         line(&mut out, "");
         line(
             &mut out,
-            &format!("  Working directory  : {}", self.working_dir.display()),
+            &format!("  Output directory   : {}", self.working_dir.display()),
         );
         line(
             &mut out,
@@ -430,7 +430,7 @@ impl SweepPlan {
             inline(&Value::from(self.created.as_str()))
         ));
         out.push_str(&format!(
-            "working_dir: {}\n",
+            "output_dir: {}\n",
             inline(&Value::from(self.working_dir.to_string_lossy().as_ref()))
         ));
         out.push_str(&format!(
@@ -559,7 +559,9 @@ impl SweepPlan {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
-            working_dir: PathBuf::from(string("working_dir")?),
+            // `working_dir` is the name plans were written with before the
+            // output directory was called so; they still run.
+            working_dir: PathBuf::from(string("output_dir").or_else(|_| string("working_dir"))?),
             results_in: string("results_in")?,
             sub_section: string("sub_section")?,
             normalize: field("normalize")
@@ -711,6 +713,17 @@ Niche Analysis:
         let original = plan();
         let text = original.render(Path::new("/work dir/plan.log")).unwrap();
         assert_eq!(SweepPlan::parse(&text).unwrap(), original);
+    }
+
+    /// A plan writes `output_dir`; one written while the key was still
+    /// `working_dir` reads back the same.
+    #[test]
+    fn a_plan_naming_its_working_dir_still_reads() {
+        let original = plan();
+        let text = original.render(Path::new("/work dir/plan.log")).unwrap();
+        assert!(text.contains("\noutput_dir: "));
+        let legacy = text.replace("\noutput_dir: ", "\nworking_dir: ");
+        assert_eq!(SweepPlan::parse(&legacy).unwrap(), original);
     }
 
     #[test]

@@ -9,7 +9,7 @@
 //! | [`fn@niche_analysis`] | `package/niche_analysis.py` |
 //! | [`fn@clear_temporary`] | `package/clear_temporary.py` |
 //!
-//! Each takes the parsed configuration, the working directory chosen in the
+//! Each takes the parsed configuration, the output directory chosen in the
 //! GUI, a progress reporter and a figure sink. Splitting the figures out behind
 //! a trait keeps the data pipeline runnable — and testable — while the plotting
 //! crate is still being written.

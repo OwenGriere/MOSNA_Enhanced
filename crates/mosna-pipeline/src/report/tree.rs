@@ -20,7 +20,7 @@ pub struct Figure {
     /// The file name without its extension, which is what identifies the
     /// sample or the variant to a reader.
     pub stem: String,
-    /// Relative to the working directory, or `None`.
+    /// Relative to the output directory, or `None`.
     pub image: Option<PathBuf>,
     pub chart: Option<PathBuf>,
 }
@@ -28,7 +28,7 @@ pub struct Figure {
 /// The figures of one directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gallery {
-    /// Relative to the working directory. Empty for the root.
+    /// Relative to the output directory. Empty for the root.
     pub directory: PathBuf,
     pub figures: Vec<Figure>,
 }

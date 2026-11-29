@@ -471,7 +471,7 @@ impl NicheParams {
     /// The vocabulary enters as a count rather than as a list: the names would
     /// not fit, and a run whose vocabulary changed without changing size is one
     /// where the same cohort was relabelled, which is a different `net_dir` and
-    /// so a different working directory.
+    /// so a different output directory.
     pub fn features_stem(&self, columns: &[String], n_phenotypes: usize) -> String {
         // The statistics that are actually taken, not the ones that were named:
         // `stat_names` may list two while `stat_funcs` asks for one, and it is

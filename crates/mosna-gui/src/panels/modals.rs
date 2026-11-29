@@ -1,4 +1,4 @@
-//! The two modal dialogs: the mandatory working directory, and notices.
+//! The two modal dialogs: the mandatory output directory, and notices.
 
 use crate::app::MosnaApp;
 use crate::theme;
@@ -33,18 +33,18 @@ pub fn show(app: &mut MosnaApp, ctx: &egui::Context) {
         return;
     }
 
-    // The Python asks for the working directory before anything else and closes
+    // The Python asks for the output directory before anything else and closes
     // if the user declines; the same requirement is expressed as a modal that
     // cannot be dismissed without choosing.
     if app.needs_working_dir {
-        egui::Window::new("Choose a working directory")
+        egui::Window::new("Choose an output directory")
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.label(
                     egui::RichText::new(
-                        "MOSNA writes its results into a working directory.\n\
+                        "MOSNA writes its results into an output directory.\n\
                          Choose one to continue.",
                     )
                     .color(theme::TEXT),
@@ -59,7 +59,7 @@ pub fn show(app: &mut MosnaApp, ctx: &egui::Context) {
                     .fill(theme::ACCENT);
                     if ui.add(button).clicked() {
                         if let Some(directory) = rfd::FileDialog::new()
-                            .set_title("Choose working directory")
+                            .set_title("Choose output directory")
                             .pick_folder()
                         {
                             app.set_working_dir(directory);

@@ -43,7 +43,7 @@ pub fn tysserand_network(
     create_dir_all(&saving_folder)?;
 
     // The nodes are read from where the configuration says, independently of
-    // the working directory, which only receives results. A relative path is
+    // the output directory, which only receives results. A relative path is
     // the caller's to resolve: the command line does it against the
     // configuration file (`RawConfig::resolve_input_paths`).
     let nodes_dir = std::path::PathBuf::from(&settings.nodes_directory);

@@ -88,7 +88,7 @@ pub fn from_directory(name: &str) -> Option<Subject> {
 /// `from_directory` reads `label-value`, which is the shape of
 /// `patient-1_chunk-8`. `1-1-10` has that shape too, if one is not looking:
 /// the label is `1` and the value is `1-10`. So every run directory was read as
-/// a patient, and a working directory holding a dozen runs — which is the whole
+/// a patient, and an output directory holding a dozen runs — which is the whole
 /// point of the numbering — gave the report a dozen headings for patients that
 /// do not exist.
 ///
@@ -268,7 +268,7 @@ mod tests {
     /// Step 3 names its directories after the three numbers of the run —
     /// `1-1-10` — or, for a per-sample run, `ps-1`. Read as a `label-value`
     /// pair, `1-1-10` yields the "patient" `1-10` and `ps-1` yields the
-    /// "patient" `1`; a working directory with twelve runs in it produced
+    /// "patient" `1`; an output directory with twelve runs in it produced
     /// twelve headings for patients that do not exist.
     #[test]
     fn a_run_directory_is_not_a_subject() {

@@ -280,14 +280,14 @@ fn getting_started() -> Chapter {
                 ],
             },
             Section {
-                id: "working-directory",
+                id: "output-directory",
                 title: T::new(
-                    "Start-up and working directory",
-                    "Démarrage et répertoire de travail",
+                    "Start-up and output directory",
+                    "Démarrage et répertoire de sortie",
                 ),
                 blocks: vec![
                     Block::Paragraph(T::new(
-                        "On launch you must choose a folder. Without a working directory the \
+                        "On launch you must choose a folder. Without an output directory the \
                          interface stays disabled.",
                         "Au démarrage, vous devez choisir un dossier. Sans répertoire de \
                          travail, l'interface reste désactivée.",
@@ -363,11 +363,11 @@ fn getting_started() -> Chapter {
                     Block::Paragraph(T::new(
                         "Press 'Refresh Nodes' to list your raw files, and 'Refresh Networks' \
                          to list reconstructed networks. Nothing is read before you do: \
-                         choosing the working directory lists no file, and a network is only \
+                         choosing the output directory lists no file, and a network is only \
                          listed until you choose it in the Network tab.",
                         "Appuyez sur « Refresh Nodes » pour lister vos fichiers bruts, et sur \
                          « Refresh Networks » pour lister les réseaux reconstruits. Rien n'est \
-                         lu avant : choisir le répertoire de travail ne liste aucun fichier, et \
+                         lu avant : choisir le répertoire de sortie ne liste aucun fichier, et \
                          un réseau n'est que listé tant que vous ne le choisissez pas dans \
                          l'onglet Network.",
                     )),
@@ -569,7 +569,7 @@ fn workflow() -> Chapter {
                         lines: vec![
                             "mosna sensitivity-analysis --log sensitivity_plan.log --plan-only",
                             "mosna sensitivity-analysis --log sensitivity_plan.log",
-                            "mosna sensitivity-analysis --log sensitivity_plan.log --working_dir /scratch/run",
+                            "mosna sensitivity-analysis --log sensitivity_plan.log --output-dir /scratch/run",
                         ],
                     },
                     Block::Callout {
@@ -591,16 +591,16 @@ fn workflow() -> Chapter {
                 title: T::new("How the analysis is organised", "Organisation de l'analyse"),
                 blocks: vec![
                     Block::Paragraph(T::new(
-                        "Your working directory is also your saving directory. Each step \
+                        "Your output directory is also your saving directory. Each step \
                          writes into it, and the next step reads what the previous one wrote.",
-                        "Votre répertoire de travail est aussi votre répertoire de sauvegarde. \
+                        "Votre répertoire de sortie est aussi votre répertoire de sauvegarde. \
                          Chaque étape y écrit, et l'étape suivante lit ce que la précédente a \
                          écrit.",
                     )),
                     Block::Code {
                         caption: T::new(
-                            "What lands in the working directory",
-                            "Ce qui atterrit dans le répertoire de travail",
+                            "What lands in the output directory",
+                            "Ce qui atterrit dans le répertoire de sortie",
                         ),
                         lines: vec![
                             "temp/net_dir_mosna/      nodes_*.parquet, edges_*.parquet",
@@ -622,7 +622,7 @@ fn workflow() -> Chapter {
                     )),
                     Block::List(vec![
                         T::new(
-                            "Generate report — walks the working directory and writes \
+                            "Generate report — walks the output directory and writes \
                              report.html next to the results. One tab per analysis; inside \
                              each, the figures about the whole cohort first and then one \
                              patient at a time; and a box at the top that filters everything \
@@ -631,7 +631,7 @@ fn workflow() -> Chapter {
                              inside it zooms and pans as it does anywhere else. Press it as \
                              often as you like: it replaces the previous report rather than \
                              adding to it.",
-                            "Generate report — parcourt le répertoire de travail et écrit \
+                            "Generate report — parcourt le répertoire de sortie et écrit \
                              report.html à côté des résultats. Un onglet par analyse ; dans \
                              chacun, d'abord les figures qui portent sur toute la cohorte, \
                              puis un patient à la fois ; et en haut un champ qui filtre le \
@@ -722,9 +722,9 @@ fn parameters() -> Chapter {
                             T::new("Folder holding the nodes and edges.", "Dossier des noeuds et des arêtes."),
                         )
                         .details(T::new(
-                            "Leave on Default to use what step 1 produced in the working directory.",
+                            "Leave on Default to use what step 1 produced in the output directory.",
                             "Laissez sur Default pour utiliser ce que l'étape 1 a produit dans le \
-                             répertoire de travail.",
+                             répertoire de sortie.",
                         )),
                         Row::new(
                             "Patient column name",
@@ -1646,7 +1646,7 @@ fn credits() -> Chapter {
                          paramètres du manuel, et les chargeurs d'images qui affichent les \
                          figures produites par une analyse.")),
                     C::new("rfd", T::new(
-                        "The native folder chooser behind the working-directory button. A \
+                        "The native folder chooser behind the output-directory button. A \
                          hand-drawn file browser would be a worse version of the one the system \
                          already has.",
                         "Le sélecteur de dossier natif derrière le bouton du répertoire de \
@@ -1791,7 +1791,7 @@ fn credits() -> Chapter {
                              another.",
                             "Le verrou de fichier que prennent deux analyses de niche avant de \
                              toucher au registre des essais ou d'écrire leurs étiquettes. C'est \
-                             ce qui permet de balayer un répertoire de travail sans qu'un essai \
+                             ce qui permet de balayer un répertoire de sortie sans qu'un essai \
                              en écrase un autre en silence.")),
                         C::new("rand", T::new(
                             "The random number interface every stochastic step draws through.",
@@ -1851,9 +1851,9 @@ fn credits() -> Chapter {
                          message.")),
                     C::new("clap", T::new(
                         "Parses the command line of both the analysis binary and the installer, \
-                         including the underscore in --working_dir that the Python used.",
+                         including the underscore in --output-dir that the Python used.",
                         "Analyse la ligne de commande du binaire d'analyse et de l'installeur, y \
-                         compris le tiret bas de --working_dir hérité du Python.")),
+                         compris le tiret bas de --output-dir hérité du Python.")),
                     C::new("indicatif", T::new(
                         "The progress bars of mosna sensitivity-analysis in a terminal: the \
                          grid, and the run in progress.",

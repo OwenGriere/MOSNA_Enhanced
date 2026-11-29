@@ -240,7 +240,7 @@ impl NetworkState {
     ///
     /// Everything, not only the loaded sample: the chosen patient, the
     /// colouring, the hover columns, the camera. They all describe a dataset,
-    /// and the two callers — a change of working directory, and Refresh — are
+    /// and the two callers — a change of output directory, and Refresh — are
     /// both moments where that dataset may no longer be the same one. A
     /// colouring left pointing at a column the new files do not have is worse
     /// than an empty drop-down.
@@ -1652,7 +1652,7 @@ mod tests {
         assert!(network.error.as_deref().unwrap().contains("x_pos"));
     }
 
-    /// Refresh, and a change of working directory, must leave the tab exactly
+    /// Refresh, and a change of output directory, must leave the tab exactly
     /// as the application opens it — not merely without a sample.
     #[test]
     fn clearing_forgets_the_sample_and_everything_about_it() {

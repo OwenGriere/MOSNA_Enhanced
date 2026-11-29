@@ -88,7 +88,7 @@ impl Step {
             Step::Assortativity => "Measure which cell types sit next to which.",
             Step::NicheAnalysis => "Group neighbourhoods into spatial niches.",
             Step::GenerateReport => {
-                "Collect every figure in the working directory into report.html, \
+                "Collect every figure in the output directory into report.html, \
                  next to the results."
             }
             Step::PlotFigures => {
@@ -118,7 +118,7 @@ impl Step {
     ///
     /// The two that do not both act on a directory that already exists:
     /// clearing matches `clear_temporary.py`, whose parser declares only
-    /// `--working_dir`, and the report describes what it finds rather than what
+    /// `--output-dir`, and the report describes what it finds rather than what
     /// was asked for — which is what lets it be made for results copied off a
     /// cluster, whose YAML is somewhere else entirely.
     pub fn takes_config(self) -> bool {
@@ -148,7 +148,7 @@ impl Step {
             arguments.push("--file".to_string());
             arguments.push(config_path.to_string_lossy().into_owned());
         }
-        arguments.push("--working_dir".to_string());
+        arguments.push("--output-dir".to_string());
         arguments.push(working_dir.to_string_lossy().into_owned());
         arguments
     }
@@ -185,7 +185,7 @@ impl PerAnalysis {
 ///   other file as usual, and sets its figures aside instead of drawing them;
 ///   [`Step::PlotFigures`] draws them afterwards.
 /// - *Benchmark*: the analysis also writes its execution time as a CSV, one
-///   row per network, in `<working_dir>/benchmark/` — the CLI's `--benchmark`.
+///   row per network, in `<output-dir>/benchmark/` — the CLI's `--benchmark`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RunOptions {
     pub without_figures: PerAnalysis,
@@ -336,7 +336,7 @@ mod tests {
     #[test]
     fn the_clear_step_takes_no_configuration() {
         let arguments = Step::ClearTemporary.arguments(Path::new("/cfg.yaml"), Path::new("/work"));
-        assert_eq!(arguments, vec!["clear-temporary", "--working_dir", "/work"]);
+        assert_eq!(arguments, vec!["clear-temporary", "--output-dir", "/work"]);
     }
 
     /// The report describes a directory, not a configuration — which is what
@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn the_report_step_takes_no_configuration_either() {
         let arguments = Step::GenerateReport.arguments(Path::new("/cfg.yaml"), Path::new("/work"));
-        assert_eq!(arguments, vec!["generate-report", "--working_dir", "/work"]);
+        assert_eq!(arguments, vec!["generate-report", "--output-dir", "/work"]);
     }
 
     #[test]
@@ -431,7 +431,7 @@ mod tests {
     #[test]
     fn plotting_all_figures_takes_no_configuration() {
         let arguments = Step::PlotFigures.arguments(Path::new("/cfg.yaml"), Path::new("/work"));
-        assert_eq!(arguments, vec!["render-figures", "--working_dir", "/work"]);
+        assert_eq!(arguments, vec!["render-figures", "--output-dir", "/work"]);
     }
 
     /// A ticked box adds the flag to its own analysis, and to nothing else.
@@ -552,7 +552,7 @@ mod tests {
                 "tysserand-network",
                 "--file",
                 "/cfg.yaml",
-                "--working_dir",
+                "--output-dir",
                 "/work"
             ]
         );

@@ -201,9 +201,9 @@ mod tests {
 
     #[test]
     fn a_text_answers_in_the_requested_language() {
-        let text = Text::new("Working directory", "Répertoire de travail");
-        assert_eq!(text.get(Language::English), "Working directory");
-        assert_eq!(text.get(Language::French), "Répertoire de travail");
+        let text = Text::new("Output directory", "Répertoire de sortie");
+        assert_eq!(text.get(Language::English), "Output directory");
+        assert_eq!(text.get(Language::French), "Répertoire de sortie");
     }
 
     #[test]

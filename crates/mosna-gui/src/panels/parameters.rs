@@ -110,7 +110,7 @@ fn sections(app: &mut MosnaApp, ui: &mut egui::Ui) {
                 )
                 .on_hover_text(
                     "Also write the execution time of this analysis as a CSV, in \
-                     <working_dir>/benchmark/: one row per patient/sample, one column \
+                     <output-dir>/benchmark/: one row per patient/sample, one column \
                      per important stage, in seconds, and a last \"cohort\" row with \
                      the whole command's time.",
                 );

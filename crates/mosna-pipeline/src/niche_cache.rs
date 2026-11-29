@@ -27,7 +27,7 @@
 //!
 //! The names carry the settings that change a result — see
 //! [`fn@mosna_config::model::niche_params::NicheParams::features_stem`] — but
-//! they cannot carry the cohort. A working directory whose `net_dir` gained a
+//! they cannot carry the cohort. An output directory whose `net_dir` gained a
 //! sample has the same settings and a different answer, and would otherwise
 //! read back a feature table describing cells that are no longer all of them.
 //! So every cache hit is checked against the number of rows it should have, and
@@ -56,10 +56,10 @@ pub const SOURCE_KEY: &str = "mosna.source";
 /// partition did.
 pub const COMPONENTS_KEY: &str = "mosna.graph_components";
 
-/// Where the caches live, under a working directory.
+/// Where the caches live, under an output directory.
 ///
 /// The layout is the catalogue's — see [`crate::niche_runs::paths`] — so this
-/// only has to put the working directory in front of it and make the
+/// only has to put the output directory in front of it and make the
 /// directories on the way.
 #[derive(Debug, Clone)]
 pub struct Caches {
@@ -102,7 +102,7 @@ impl Caches {
         )
     }
 
-    /// `path` as the catalogue records it: relative to the working directory,
+    /// `path` as the catalogue records it: relative to the output directory,
     /// so the record survives the directory being moved.
     pub fn relative(&self, path: &Path) -> String {
         path.strip_prefix(&self.working_dir)

@@ -153,7 +153,7 @@ pub struct MosnaApp {
     /// screen shows its figures when it ends.
     pub comparing: bool,
 
-    /// Shown as a modal until a working directory is chosen.
+    /// Shown as a modal until an output directory is chosen.
     pub needs_working_dir: bool,
     /// A message the user must acknowledge.
     pub notice: Option<String>,
@@ -213,12 +213,12 @@ impl MosnaApp {
         }
     }
 
-    /// The chosen working directory, if any.
+    /// The chosen output directory, if any.
     pub fn working_dir(&self) -> Option<&Path> {
         self.browser.working_dir.as_deref()
     }
 
-    /// Adopt a working directory and refresh everything that depends on it.
+    /// Adopt an output directory and refresh everything that depends on it.
     pub fn set_working_dir(&mut self, directory: PathBuf) {
         self.browser.working_dir = Some(directory);
         self.needs_working_dir = false;
@@ -300,7 +300,7 @@ impl MosnaApp {
         }
     }
 
-    /// Re-scan the working directory for figures.
+    /// Re-scan the output directory for figures.
     pub fn refresh_images(&mut self) {
         if let Some(root) = self.working_dir() {
             self.images = collect_analysis_images(root);
@@ -324,7 +324,7 @@ impl MosnaApp {
     /// settings the panels showed when its button was pressed.
     pub fn start(&mut self, step: Step) {
         let Some(working_dir) = self.working_dir().map(Path::to_path_buf) else {
-            self.notice = Some("Please choose a working directory first.".into());
+            self.notice = Some("Please choose an output directory first.".into());
             return;
         };
         if let Err(error) = self.save_config() {
@@ -379,7 +379,7 @@ impl MosnaApp {
             return;
         }
         let Some(working_dir) = self.working_dir().map(Path::to_path_buf) else {
-            self.notice = Some("Please choose a working directory first.".into());
+            self.notice = Some("Please choose an output directory first.".into());
             return;
         };
         // The estimate reads the settings the run will read.
@@ -403,7 +403,7 @@ impl MosnaApp {
 
     /// Write the configuration as it is now to a file of the job's own.
     ///
-    /// Outside the working directory: Clear temporary data empties `temp/`,
+    /// Outside the output directory: Clear temporary data empties `temp/`,
     /// and may well be queued before a job that still has to read its copy.
     fn copy_config(&self, id: u64) -> anyhow::Result<PathBuf> {
         let directory = std::env::temp_dir().join("mosna-queue");
@@ -594,7 +594,7 @@ impl MosnaApp {
             return None;
         }
         let Some(working_dir) = self.working_dir().map(Path::to_path_buf) else {
-            self.notice = Some("Choose a working directory first.".to_string());
+            self.notice = Some("Choose an output directory first.".to_string());
             return None;
         };
         // The same configuration Start would vary, saved the same way.
@@ -782,7 +782,7 @@ impl MosnaApp {
     /// leave the interface's own settings changed when it ends.
     fn spawn_sweep_run(&mut self, configuration: &RawConfig) -> Result<(), String> {
         let Some(working_dir) = self.working_dir().map(Path::to_path_buf) else {
-            return Err("Choose a working directory first.".to_string());
+            return Err("Choose an output directory first.".to_string());
         };
 
         let path = working_dir.join("temp").join("sweep-configuration.yaml");
@@ -803,7 +803,7 @@ impl MosnaApp {
             "niche-analysis".to_string(),
             "--file".to_string(),
             path.to_string_lossy().into_owned(),
-            "--working_dir".to_string(),
+            "--output-dir".to_string(),
             working_dir.to_string_lossy().into_owned(),
             "--figure-formats".to_string(),
             "png".to_string(),
@@ -870,7 +870,7 @@ impl MosnaApp {
             "compare-sweep".to_string(),
             "--file".to_string(),
             self.config_path.to_string_lossy().into_owned(),
-            "--working_dir".to_string(),
+            "--output-dir".to_string(),
             working_dir.to_string_lossy().into_owned(),
             "--results-in".to_string(),
             SENSITIVITY_DIR.to_string(),
@@ -1132,7 +1132,7 @@ impl eframe::App for MosnaApp {
 /// The configuration as a run must read it, wherever the copy is written.
 ///
 /// A run reads a copy — in the system's temporary directory, or under the
-/// working directory for a sweep — and the command line resolves relative
+/// output directory for a sweep — and the command line resolves relative
 /// input directories against the file it reads. So they are made absolute
 /// here, against the directory the interface runs in: the one the Browser
 /// already lists them from, so what is listed is what is analysed.
@@ -1416,7 +1416,7 @@ mod tests {
         app.browser.working_dir = None;
         app.start(Step::Tysserand);
         assert!(app.run.is_none());
-        assert!(app.notice.as_deref().unwrap().contains("working directory"));
+        assert!(app.notice.as_deref().unwrap().contains("output directory"));
     }
 
     #[test]

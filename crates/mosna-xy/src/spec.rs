@@ -133,7 +133,7 @@ impl Spec {
     }
 }
 
-/// Where queued specifications live under a working directory.
+/// Where queued specifications live under an output directory.
 ///
 /// A dot-prefixed name, and one the interface's image scan never descends
 /// into: a queue that showed up in the gallery as a folder of nothing would be
@@ -162,8 +162,8 @@ impl Queue {
     ///
     /// # Why each queue gets a folder of its own
     ///
-    /// The queue used to *be* `<working_dir>/.mosna-figures`, with entries
-    /// numbered from zero. Two analyses sharing a working directory — which is
+    /// The queue used to *be* `<output-dir>/.mosna-figures`, with entries
+    /// numbered from zero. Two analyses sharing an output directory — which is
     /// the whole point of numbering the runs — therefore wrote `00000-…`,
     /// `00001-…` into the same folder and overwrote each other's
     /// specifications; and whichever finished first drew what was there and
@@ -352,7 +352,7 @@ mod tests {
     fn the_queue_is_named_so_the_gallery_never_shows_it() {
         let queue = Queue::new(Path::new("/runs"));
         // Inside the dot-directory — each run has a folder of its own in there,
-        // so two analyses sharing a working directory do not collide.
+        // so two analyses sharing an output directory do not collide.
         assert!(queue.directory().starts_with("/runs/.mosna-figures"));
         assert!(QUEUE_DIRECTORY.starts_with('.'));
     }
@@ -370,10 +370,10 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Two analyses sharing one working directory
+    // Two analyses sharing one output directory
     // -----------------------------------------------------------------------
 
-    /// The queue used to be `<working_dir>/.mosna-figures` outright, with
+    /// The queue used to be `<output-dir>/.mosna-figures` outright, with
     /// entries numbered from zero. Two analyses running in one working
     /// directory therefore wrote `00000-…`, `00001-…` into the *same* folder,
     /// overwriting each other's specifications — and the first to finish drew
@@ -389,7 +389,7 @@ mod tests {
         assert_ne!(
             first.directory(),
             second.directory(),
-            "two queues in one working directory share a folder"
+            "two queues in one output directory share a folder"
         );
         // Both under the one dot-directory, so `clear-temporary` and the
         // interface's image scan still know the single place to skip.

@@ -888,7 +888,7 @@ mod tests {
         assert!(html.contains("2.0 kB"), "the size is not shown: {html}");
     }
 
-    /// A working directory with nothing in it yet is the most likely first use:
+    /// An output directory with nothing in it yet is the most likely first use:
     /// somebody presses the button before running an analysis.
     #[test]
     fn an_empty_output_produces_a_page_that_says_so() {

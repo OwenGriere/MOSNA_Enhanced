@@ -32,7 +32,7 @@ pub struct BrowserState {
     /// Empty means a single-level dataset.
     pub sample_column: String,
     pub extension: String,
-    /// Set once the user has chosen a working directory.
+    /// Set once the user has chosen an output directory.
     pub working_dir: Option<PathBuf>,
 }
 
@@ -88,7 +88,7 @@ impl BrowserState {
 
     /// Where the reconstructed networks live.
     ///
-    /// `Default` is the output of step 1, under the working directory.
+    /// `Default` is the output of step 1, under the output directory.
     pub fn resolved_network_directory(&self) -> Option<PathBuf> {
         if self.network_directory_is_default {
             self.working_dir

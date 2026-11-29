@@ -18,7 +18,7 @@ use mosna_pipeline::{
 /// against the workspace, which is where these tests keep it.
 ///
 /// The pipeline reads the nodes where the configuration says and never under
-/// the working directory; resolving a relative one is the caller's job — the
+/// the output directory; resolving a relative one is the caller's job — the
 /// command line does it against the configuration file
 /// (`RawConfig::resolve_input_paths`).
 fn tysserand_network(
@@ -32,7 +32,7 @@ fn tysserand_network(
     mosna_pipeline::tysserand_network(&config, working_dir, progress, figures)
 }
 
-/// A working directory holding a `raw` sub-directory of nodes files.
+/// An output directory holding a `raw` sub-directory of nodes files.
 struct Workspace {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -1290,7 +1290,7 @@ fn write_csv_cohort(directory: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 // ---------------------------------------------------------------------------
 
 /// The blocking defect for any batch of runs: two analyses started together in
-/// one working directory used to read an empty register, both take the number
+/// one output directory used to read an empty register, both take the number
 /// `1-1-1`, and both write to that directory, that cache file and that label
 /// column. One of the two was simply lost, and the directory could be left
 /// holding the figures of one run beside the labels of the other.
@@ -2125,7 +2125,7 @@ fn an_atomic_write_scratch_file_is_not_taken_for_a_sample() {
 /// A queue of figure specifications is discarded once they are drawn, but a
 /// run killed before that leaves one behind. `clear-temporary` is what removes
 /// what a run leaves behind, so it has to take those too — a sweep that
-/// crashes repeatedly would otherwise fill the working directory with queues
+/// crashes repeatedly would otherwise fill the output directory with queues
 /// nothing will ever draw.
 #[test]
 fn clearing_removes_an_abandoned_figure_queue() {

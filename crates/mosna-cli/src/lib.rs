@@ -3,29 +3,29 @@
 //! Mirrors the Python entry points, which the GUI launches as sub-processes:
 //!
 //! ```text
-//! python -m package.tysserand_network --file <cfg> --working_dir <dir>
-//! python -m package.assortativity     --file <cfg> --working_dir <dir>
-//! python -m package.niche_analysis    --file <cfg> --working_dir <dir>
-//! python -m package.clear_temporary                --working_dir <dir>
+//! python -m package.tysserand_network --file <cfg> --output-dir <dir>
+//! python -m package.assortativity     --file <cfg> --output-dir <dir>
+//! python -m package.niche_analysis    --file <cfg> --output-dir <dir>
+//! python -m package.clear_temporary                --output-dir <dir>
 //! ```
 //!
 //! become
 //!
 //! ```text
-//! mosna tysserand-network --file <cfg> --working_dir <dir>
-//! mosna assortativity     --file <cfg> --working_dir <dir>
-//! mosna niche-analysis    --file <cfg> --working_dir <dir>
-//! mosna clear-temporary                --working_dir <dir>
+//! mosna tysserand-network --file <cfg> --output-dir <dir>
+//! mosna assortativity     --file <cfg> --output-dir <dir>
+//! mosna niche-analysis    --file <cfg> --output-dir <dir>
+//! mosna clear-temporary                --output-dir <dir>
 //! ```
 //!
 //! and one command the Python never had, for the same reason it never had the
 //! figures it reports on:
 //!
 //! ```text
-//! mosna generate-report                --working_dir <dir>
+//! mosna generate-report                --output-dir <dir>
 //! ```
 //!
-//! The flag names are kept exactly — including `--working_dir` with its
+//! The flag names are kept exactly — including `--output-dir` with its
 //! underscore, which is not the usual CLI spelling but is what the Python
 //! `argparse` declares and therefore what any existing script passes.
 
@@ -51,7 +51,7 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
 
-    /// Also write the execution time as a CSV, in `<working_dir>/benchmark/`.
+    /// Also write the execution time as a CSV, in `<output-dir>/benchmark/`.
     ///
     /// One row per patient/sample — per network — and one column per
     /// important stage, in seconds: the algorithms alone, plus each sample from
@@ -85,8 +85,8 @@ pub enum Command {
         /// Path to `configuration.yaml`.
         #[arg(long = "file")]
         file: PathBuf,
-        /// Working directory, as chosen in the interface.
-        #[arg(long = "working_dir")]
+        /// Output directory, as chosen in the interface.
+        #[arg(long = "output-dir", value_name = "OUTPUT_DIR")]
         working_dir: PathBuf,
         /// Formats each figure is written in, comma-separated (`png`, `svg`).
         ///
@@ -108,7 +108,7 @@ pub enum Command {
     Assortativity {
         #[arg(long = "file")]
         file: PathBuf,
-        #[arg(long = "working_dir")]
+        #[arg(long = "output-dir", value_name = "OUTPUT_DIR")]
         working_dir: PathBuf,
         /// Formats each figure is written in, comma-separated (`png`, `svg`).
         ///
@@ -130,7 +130,7 @@ pub enum Command {
     NicheAnalysis {
         #[arg(long = "file")]
         file: PathBuf,
-        #[arg(long = "working_dir")]
+        #[arg(long = "output-dir", value_name = "OUTPUT_DIR")]
         working_dir: PathBuf,
         /// Write the results into this sub-directory of `Niche_Analysis`.
         ///
@@ -166,7 +166,7 @@ pub enum Command {
     CompareSweep {
         #[arg(long = "file")]
         file: PathBuf,
-        #[arg(long = "working_dir")]
+        #[arg(long = "output-dir", value_name = "OUTPUT_DIR")]
         working_dir: PathBuf,
         /// The sub-directory of `Niche_Analysis` holding the sweep.
         #[arg(long = "results-in", default_value = "sensitivity_analysis")]
@@ -189,9 +189,9 @@ pub enum Command {
         /// The plan file to run.
         #[arg(long = "log")]
         log: PathBuf,
-        /// Run in this working directory instead of the one the plan names —
+        /// Run in this output directory instead of the one the plan names —
         /// for a plan written on one machine and run on another.
-        #[arg(long = "working_dir")]
+        #[arg(long = "output-dir", value_name = "OUTPUT_DIR")]
         working_dir: Option<PathBuf>,
         /// Print what the plan will do, and stop.
         #[arg(long = "plan-only")]
@@ -201,10 +201,10 @@ pub enum Command {
     /// Draw every figure set aside by a run started with `--no-figures`.
     ///
     /// Computes nothing: it reads the descriptions those runs left in the
-    /// working directory and hands them to the renderer, oldest first.
+    /// output directory and hands them to the renderer, oldest first.
     #[command(name = "render-figures")]
     RenderFigures {
-        #[arg(long = "working_dir")]
+        #[arg(long = "output-dir", value_name = "OUTPUT_DIR")]
         working_dir: PathBuf,
         #[arg(long = "figure-formats", default_value = "png")]
         figure_formats: String,
@@ -213,17 +213,17 @@ pub enum Command {
     /// Remove the intermediate network files.
     #[command(name = "clear-temporary")]
     ClearTemporary {
-        #[arg(long = "working_dir")]
+        #[arg(long = "output-dir", value_name = "OUTPUT_DIR")]
         working_dir: PathBuf,
     },
 
-    /// Collect everything in the working directory into one HTML report.
+    /// Collect everything in the output directory into one HTML report.
     ///
     /// Takes no configuration: the report describes the directory as it stands,
     /// which is what lets it be run on results copied off a cluster.
     #[command(name = "generate-report")]
     GenerateReport {
-        #[arg(long = "working_dir")]
+        #[arg(long = "output-dir", value_name = "OUTPUT_DIR")]
         working_dir: PathBuf,
     },
 }
@@ -243,7 +243,7 @@ impl Command {
         }
     }
 
-    /// The working directory the command was given, if it was.
+    /// The output directory the command was given, if it was.
     pub fn working_dir(&self) -> Option<&std::path::Path> {
         match self {
             Command::TysserandNetwork { working_dir, .. }
@@ -295,10 +295,10 @@ impl Command {
 
 /// Read a configuration file, with its input directories made absolute.
 ///
-/// `--working_dir` is where results go and nothing else: the nodes and the
+/// `--output-dir` is where results go and nothing else: the nodes and the
 /// network directories are read where the configuration says, as in the
 /// interface. A relative one is taken relative to the configuration file
-/// itself — not to the working directory, which merged the two, and not to
+/// itself — not to the output directory, which merged the two, and not to
 /// the shell's current directory, which would make the same command read
 /// different data depending on where it was typed.
 pub fn load_config(file: &std::path::Path) -> anyhow::Result<mosna_config::RawConfig> {
@@ -566,9 +566,9 @@ mod tests {
         ];
         for name in names {
             let argv: Vec<&str> = if WITHOUT_CONFIG.contains(&name) {
-                vec!["mosna", name, "--working_dir", "/w"]
+                vec!["mosna", name, "--output-dir", "/w"]
             } else {
-                vec!["mosna", name, "--file", "c.yaml", "--working_dir", "/w"]
+                vec!["mosna", name, "--file", "c.yaml", "--output-dir", "/w"]
             };
             let cli = Cli::parse_from(argv).unwrap();
             assert_eq!(cli.command.name(), name);
@@ -580,20 +580,20 @@ mod tests {
     /// is somewhere else entirely.
     #[test]
     fn the_report_needs_only_a_directory() {
-        assert!(Cli::parse_from(["mosna", "generate-report", "--working_dir", "/w"]).is_ok());
+        assert!(Cli::parse_from(["mosna", "generate-report", "--output-dir", "/w"]).is_ok());
         assert!(Cli::parse_from([
             "mosna",
             "generate-report",
             "--file",
             "c.yaml",
-            "--working_dir",
+            "--output-dir",
             "/w"
         ])
         .is_err());
     }
 
     /// The sensitivity analysis is started from its plan alone: the plan holds
-    /// the configuration, and names the working directory.
+    /// the configuration, and names the output directory.
     #[test]
     fn the_sensitivity_analysis_needs_only_its_plan() {
         let cli = Cli::parse_from(["mosna", "sensitivity-analysis", "--log", "plan.log"]).unwrap();
@@ -603,7 +603,7 @@ mod tests {
             "sensitivity-analysis",
             "--log",
             "plan.log",
-            "--working_dir",
+            "--output-dir",
             "/w",
             "--plan-only"
         ])
@@ -614,9 +614,9 @@ mod tests {
     #[test]
     fn the_working_dir_flag_keeps_its_underscore() {
         // `--working-dir` would be the usual spelling, and is what clap would
-        // derive by default; the Python declares `--working_dir`, so any
+        // derive by default; the Python declares `--output-dir`, so any
         // existing script or launcher passes that.
-        assert!(Cli::parse_from(["mosna", "clear-temporary", "--working_dir", "/w"]).is_ok());
+        assert!(Cli::parse_from(["mosna", "clear-temporary", "--output-dir", "/w"]).is_ok());
         assert!(Cli::parse_from(["mosna", "clear-temporary", "--working-dir", "/w"]).is_err());
     }
 
@@ -633,9 +633,9 @@ mod tests {
             "render-figures",
         ] {
             let mut argv: Vec<&str> = if WITHOUT_CONFIG.contains(&name) {
-                vec!["mosna", name, "--working_dir", "/w"]
+                vec!["mosna", name, "--output-dir", "/w"]
             } else {
-                vec!["mosna", name, "--file", "c.yaml", "--working_dir", "/w"]
+                vec!["mosna", name, "--file", "c.yaml", "--output-dir", "/w"]
             };
             assert!(!Cli::parse_from(argv.clone()).unwrap().benchmark);
             argv.push("--benchmark");
@@ -676,7 +676,7 @@ mod tests {
             "niche-analysis",
             "--file",
             "c.yaml",
-            "--working_dir",
+            "--output-dir",
             "/w",
             "--figure-formats",
             "png",
@@ -693,7 +693,7 @@ mod tests {
             "niche-analysis",
             "--file",
             "c.yaml",
-            "--working_dir",
+            "--output-dir",
             "/w",
         ])
         .unwrap();
@@ -708,7 +708,7 @@ mod tests {
             "niche-analysis",
             "--file",
             "c.yaml",
-            "--working_dir",
+            "--output-dir",
             "/w",
             "--figure-formats",
             "png,HTML,svg",
@@ -725,7 +725,7 @@ mod tests {
             "tysserand-network",
             "--file",
             "c.yaml",
-            "--working_dir",
+            "--output-dir",
             "/w",
             "--figure-formats",
             "png,svg",
@@ -742,7 +742,7 @@ mod tests {
                 Cli::parse_from([
                     "mosna",
                     name,
-                    "--working_dir",
+                    "--output-dir",
                     "/w",
                     "--figure-formats",
                     "png"
@@ -762,15 +762,15 @@ mod tests {
                 name,
                 "--file",
                 "c.yaml",
-                "--working_dir",
+                "--output-dir",
                 "/w",
                 "--no-figures",
             ])
             .unwrap();
             assert!(cli.command.no_figures(), "`{name}` ignored --no-figures");
 
-            let cli = Cli::parse_from(["mosna", name, "--file", "c.yaml", "--working_dir", "/w"])
-                .unwrap();
+            let cli =
+                Cli::parse_from(["mosna", name, "--file", "c.yaml", "--output-dir", "/w"]).unwrap();
             assert!(
                 !cli.command.no_figures(),
                 "`{name}` skips its figures by default"
@@ -782,13 +782,13 @@ mod tests {
     /// descriptions carry everything the figures need.
     #[test]
     fn the_figures_set_aside_are_drawn_from_a_directory_alone() {
-        let cli = Cli::parse_from(["mosna", "render-figures", "--working_dir", "/w"]).unwrap();
+        let cli = Cli::parse_from(["mosna", "render-figures", "--output-dir", "/w"]).unwrap();
         assert_eq!(cli.command.name(), "render-figures");
         assert_eq!(cli.command.figure_formats(), vec!["png"]);
         assert!(Cli::parse_from([
             "mosna",
             "render-figures",
-            "--working_dir",
+            "--output-dir",
             "/w",
             "--no-figures"
         ])
@@ -804,7 +804,7 @@ mod tests {
             "niche-analysis",
             "--file",
             "c.yaml",
-            "--working_dir",
+            "--output-dir",
             "/w",
             "--results-in",
             "sensitivity_analysis",
@@ -826,7 +826,7 @@ mod tests {
             "niche-analysis",
             "--file",
             "c.yaml",
-            "--working_dir",
+            "--output-dir",
             "/w",
         ])
         .unwrap();
@@ -846,7 +846,7 @@ mod tests {
                     name,
                     "--file",
                     "c.yaml",
-                    "--working_dir",
+                    "--output-dir",
                     "/w",
                     "--results-in",
                     "x"

@@ -132,7 +132,7 @@ pub fn niche_analysis(
 /// column written into every nodes file: a sweep numbering from one alongside
 /// hand-started runs would write a second, different `niches_1-1-1` over the
 /// first, and nothing downstream could tell the two partitions apart. One
-/// register per working directory is what keeps a number meaning one thing.
+/// register per output directory is what keeps a number meaning one thing.
 ///
 /// Sharing the intermediate files is the other half of it, and the half that
 /// makes a sweep affordable: a swept run whose settings a hand-started run
@@ -451,8 +451,8 @@ impl Stems {
     /// started together therefore both read an empty register, both were handed
     /// `1-1-1`, and both wrote to that directory, that cache file and that
     /// label column: one of the two was lost, without a word. Claiming under
-    /// [`RegisterLock`] and writing the register straight away is what makes a
-    /// working directory safe to share — which a sweep over a grid of
+    /// [`RegisterLock`] and writing the register straight away is what makes an
+    /// output directory safe to share — which a sweep over a grid of
     /// parameters needs before anything else.
     ///
     /// The lock is held for the claim alone, never for the computation, so runs
@@ -1239,7 +1239,7 @@ fn load_or_compute_features(
 
     if let Some(cached) = cached {
         // The name already carries the settings, so what is left to check is
-        // the cohort: a working directory whose networks changed has the same
+        // the cohort: an output directory whose networks changed has the same
         // settings and a different answer. The width is checked too, because it
         // costs nothing and a file of the right height and the wrong shape is
         // the one mistake this would not otherwise catch.

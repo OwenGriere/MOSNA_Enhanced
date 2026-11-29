@@ -232,7 +232,7 @@ shows. No figure is written as HTML: the only HTML file MOSNA produces is the
 report, and only when **Generate report** is clicked.
 
 **Generate report** gathers all of them into `report.html` at the root of the
-working directory. One tab per analysis; inside each, the cohort's figures
+output directory. One tab per analysis; inside each, the cohort's figures
 first and then a patient at a time; a search box that filters by patient,
 sample or file name; and thumbnails that open full size. A fourth tab lists everything else in the
 directory. It references the figures rather than copying them, so a report of
@@ -241,11 +241,11 @@ five hundred figures is six hundred kilobytes and travels with the folder.
 The command line runs the same steps the interface's buttons do:
 
 ```bash
-mosna tysserand-network --file CONFIG/configuration.yaml --working_dir /data/run
-mosna assortativity     --file CONFIG/configuration.yaml --working_dir /data/run
-mosna niche-analysis    --file CONFIG/configuration.yaml --working_dir /data/run
-mosna generate-report                                    --working_dir /data/run
-mosna clear-temporary                                    --working_dir /data/run
+mosna tysserand-network --file CONFIG/configuration.yaml --output-dir /data/run
+mosna assortativity     --file CONFIG/configuration.yaml --output-dir /data/run
+mosna niche-analysis    --file CONFIG/configuration.yaml --output-dir /data/run
+mosna generate-report                                    --output-dir /data/run
+mosna clear-temporary                                    --output-dir /data/run
 ```
 
 The last two take no configuration: they act on a directory that already
@@ -258,15 +258,15 @@ compares. The interface shows the same numbers under each analysis in its
 Queue tab.
 
 Add `--benchmark` to any command to also get those times as a CSV in
-`<working_dir>/benchmark/<command>_<date>.csv`: one row per patient/sample
+`<output-dir>/benchmark/<command>_<date>.csv`: one row per patient/sample
 (one per network), one column per stage in seconds, plus each sample's total
 with its I/O. A last `cohort` row holds the stages run once over the whole
 cohort and the whole command's wall-clock time; an empty cell is a stage not
 computed for that row (read from the cache, for instance).
 
-`--working_dir` only receives results. `Nodes directory` and a custom
+`--output-dir` only receives results. `Nodes directory` and a custom
 `Network directory` are read where the configuration says; a relative one is
-taken relative to the configuration file, not to the working directory.
+taken relative to the configuration file, not to the output directory.
 
 ```text
 Compute time — the algorithms alone, without checking, reading or writing files, nor drawing figures; summed over the samples where they run in parallel:
@@ -286,7 +286,7 @@ in progress:
 ```bash
 mosna sensitivity-analysis --log sensitivity_plan.log --plan-only   # read it
 mosna sensitivity-analysis --log sensitivity_plan.log               # run it
-mosna sensitivity-analysis --log sensitivity_plan.log --working_dir /scratch/run
+mosna sensitivity-analysis --log sensitivity_plan.log --output-dir /scratch/run
 ```
 
 ### UMAP implementation — `umap_mode`

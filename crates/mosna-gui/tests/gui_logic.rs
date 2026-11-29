@@ -619,8 +619,8 @@ fn each_step_builds_its_command_line() {
         let arguments = step.arguments(config_path, working_dir);
         assert_eq!(arguments[0], sub_command, "wrong sub-command for {step:?}");
         assert!(
-            arguments.contains(&"--working_dir".to_string()),
-            "{step:?} must pass --working_dir"
+            arguments.contains(&"--output-dir".to_string()),
+            "{step:?} must pass --output-dir"
         );
         if step == Step::ClearTemporary {
             assert!(
