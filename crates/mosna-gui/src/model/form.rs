@@ -771,14 +771,14 @@ fn tysserand_cpu(groups: &mut [Group]) {
     for field in groups.iter_mut().flat_map(|g| g.fields.iter_mut()) {
         if field.key == "CPU" {
             *field = Field::thread_count("CPU", &field.value(), cores);
-            field.tooltip = Some(TYSSERAND_CPU_TOOLTIP);
+            field.tooltip = Some(&TYSSERAND_CPU_TOOLTIP);
             found = true;
         }
     }
     if !found {
         if let Some(last) = groups.last_mut() {
             let mut field = Field::thread_count("CPU", &Value::Null, cores);
-            field.tooltip = Some(TYSSERAND_CPU_TOOLTIP);
+            field.tooltip = Some(&TYSSERAND_CPU_TOOLTIP);
             last.fields.push(field);
         }
     }

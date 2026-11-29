@@ -58,6 +58,10 @@ pub const LOG_ERROR: Color32 = Color32::from_rgb(0xA3, 0x24, 0x1B);
 pub const LOG_WARNING: Color32 = Color32::from_rgb(0x8A, 0x5A, 0x05);
 pub const LOG_SUCCESS: Color32 = Color32::from_rgb(0x1D, 0x6B, 0x3F);
 pub const LOG_INFO: Color32 = ACCENT;
+/// A parameter's type, in the manual and in the hover hints.
+pub const PARAMETER_KIND: Color32 = LOG_SUCCESS;
+/// A value a parameter can take, in the manual and in the hover hints.
+pub const PARAMETER_VALUE: Color32 = LOG_ERROR;
 pub const LOG_PROGRESS: Color32 = ACCENT_STRONG;
 pub const LOG_PLAIN: Color32 = TEXT_MUTED;
 

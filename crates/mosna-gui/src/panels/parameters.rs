@@ -153,6 +153,8 @@ fn sections(app: &mut MosnaApp, ui: &mut egui::Ui) {
     let mut choice_changed = false;
     // A new UMAP mode also brings its implementation's defaults with it.
     let mut mode_changed = false;
+    // The hints speak the language chosen in the top bar.
+    let language = app.manual.language;
 
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -179,7 +181,8 @@ fn sections(app: &mut MosnaApp, ui: &mut egui::Ui) {
 
                         let enabled = field.enabled;
                         let key = field.key.clone();
-                        let changed = field_row(ui, caption, field.tooltip, column, |ui| {
+                        let hint = field.tooltip.map(|hint| (key.as_str(), hint, language));
+                        let changed = field_row(ui, caption, hint, column, |ui| {
                             let mut changed = false;
                             ui.add_enabled_ui(enabled, |ui| {
                                 changed = draw_field(ui, field);

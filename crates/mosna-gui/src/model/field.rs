@@ -3,6 +3,8 @@
 
 use serde_yaml::Value;
 
+use crate::docs::Text;
+
 /// Keys that pick a single column of the selected nodes file.
 pub const COLUMN_KEYS: &[&str] = &[
     "X coordinates column",
@@ -52,35 +54,359 @@ pub fn fixed_options(key: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-/// Explanations shown when hovering a parameter, from
-/// `ParametersPanel.PARAM_TOOLTIPS`.
-pub fn tooltip(key: &str) -> Option<&'static str> {
+/// What hovering a parameter shows: its type, a one-line summary, and the
+/// values it takes, in both languages. Drawn with the manual's colours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hint {
+    pub kind: &'static str,
+    pub summary: Text,
+    /// Each value, and what it does in a few words.
+    pub options: &'static [(&'static str, Text)],
+}
+
+/// The hint of `key`, from `ParametersPanel.PARAM_TOOLTIPS` in its time.
+pub fn tooltip(key: &str) -> Option<&'static Hint> {
     Some(match key {
-        "order" => "Neighbourhood depth: 1 = direct neighbours, 2 = also theirs.",
-        "stat_funcs" => "Statistics taken over each neighbourhood: mean, or mean and std.",
-        "stat_names" => "Column suffixes, set from stat_funcs.",
-        "clusterer_type" => "Algorithm that calls the niches: leiden, gmm or spectral.",
-        "metric" => "Distance used by UMAP. Unused without a reduction.",
-        "normalize" => "Rescaling of the niche composition in the figures. all: one per variant.",
-        "reducer_type" => "umap: project before clustering. none: cluster the NAS features as they are.",
-        "select_nb_of_most_variable_features" => "Seurat: keep the N most variable NAS features (vst) before ScaleData.\nEmpty: all. Capped at columns × statistics.",
-        "n_neighbors" => "UMAP neighbourhood size. Also caps k_cluster for leiden.",
-        "min_dist" => "How tightly UMAP packs points. Smaller = tighter groups.",
-        "umap_mode" => "umap-learn: Python's UMAP on the features.\nseurat: ScaleData, PCA, then uwot's UMAP.",
-        "n_pcs" => "Seurat: principal components UMAP runs on (≤ 50).",
-        "dim_clust" => "Dimensions of the projection the clusterer reads.",
-        "k_cluster" => "Neighbours of the graph leiden partitions.",
-        "n_clusters" => "Number of niches (gmm, spectral).",
-        "resolution" => "Leiden granularity: lower = fewer niches.",
-        "min_cluster_size" => "HDBSCAN minimum cluster size. Unused: no CPU implementation.",
-        "Number of shuffle" => "Randomisations building the null distribution.",
-        "Edges method" => "How isolated cells are reconnected: delaunay or knn.",
-        "Min neighbors" => "Neighbours each cell keeps after trimming.",
-        "Trim distance ratio" => "Cut edges longer than ratio × the cell's reference edge. Default 2.",
-        "Trim number of edges" => "Which shortest edge is the reference (n-th). Default 3.",
-        "Trim min distance" => "Edges shorter than this are never cut. Default 0.",
-        "Trim distance" => "Cut every edge at or above this length. Empty: none.",
-        "CPU" => "Cores used for parallel processing.",
+        "order" => &Hint {
+            kind: "string",
+            summary: Text {
+                en: "Depth of the neighbourhood.",
+                fr: "Profondeur du voisinage.",
+            },
+            options: &[
+                (
+                    "1",
+                    Text {
+                        en: "direct neighbours",
+                        fr: "voisins directs",
+                    },
+                ),
+                (
+                    "2",
+                    Text {
+                        en: "also their neighbours",
+                        fr: "aussi leurs voisins",
+                    },
+                ),
+            ],
+        },
+        "stat_funcs" => &Hint {
+            kind: "string",
+            summary: Text {
+                en: "Statistics taken over each neighbourhood.",
+                fr: "Statistiques prises sur chaque voisinage.",
+            },
+            options: &[
+                (
+                    "np.mean,np.std",
+                    Text {
+                        en: "two features per column",
+                        fr: "deux caractéristiques par colonne",
+                    },
+                ),
+                (
+                    "np.mean",
+                    Text {
+                        en: "one feature per column",
+                        fr: "une caractéristique par colonne",
+                    },
+                ),
+            ],
+        },
+        "stat_names" => &Hint {
+            kind: "list",
+            summary: Text {
+                en: "Column suffixes, set from stat_funcs.",
+                fr: "Suffixes des colonnes, déduits de stat_funcs.",
+            },
+            options: &[],
+        },
+        "clusterer_type" => &Hint {
+            kind: "string",
+            summary: Text {
+                en: "Algorithm that calls the niches.",
+                fr: "Algorithme qui détermine les niches.",
+            },
+            options: &[
+                (
+                    "leiden",
+                    Text {
+                        en: "graph communities, set by resolution",
+                        fr: "communautés d'un graphe, réglées par resolution",
+                    },
+                ),
+                (
+                    "gmm",
+                    Text {
+                        en: "Gaussian mixture of n_clusters",
+                        fr: "mélange gaussien de n_clusters",
+                    },
+                ),
+                (
+                    "spectral",
+                    Text {
+                        en: "spectral clustering into n_clusters",
+                        fr: "regroupement spectral en n_clusters",
+                    },
+                ),
+            ],
+        },
+        "metric" => &Hint {
+            kind: "string",
+            summary: Text {
+                en: "Distance UMAP compares cells with.",
+                fr: "Distance avec laquelle UMAP compare les cellules.",
+            },
+            options: &[
+                (
+                    "euclidean",
+                    Text {
+                        en: "straight-line distance",
+                        fr: "distance en ligne droite",
+                    },
+                ),
+                (
+                    "manhattan",
+                    Text {
+                        en: "sum of the differences",
+                        fr: "somme des écarts",
+                    },
+                ),
+                (
+                    "cosine",
+                    Text {
+                        en: "angle between profiles",
+                        fr: "angle entre les profils",
+                    },
+                ),
+            ],
+        },
+        "normalize" => &Hint {
+            kind: "string",
+            summary: Text {
+                en: "Rescaling of the niche composition in the figures.",
+                fr: "Remise à l'échelle de la composition des niches dans les figures.",
+            },
+            options: &[(
+                "all",
+                Text {
+                    en: "one figure per variant",
+                    fr: "une figure par variante",
+                },
+            )],
+        },
+        "reducer_type" => &Hint {
+            kind: "string",
+            summary: Text {
+                en: "Reduction before clustering.",
+                fr: "Réduction avant le regroupement.",
+            },
+            options: &[
+                (
+                    "umap",
+                    Text {
+                        en: "project, then cluster the projection",
+                        fr: "projeter, puis regrouper la projection",
+                    },
+                ),
+                (
+                    "none",
+                    Text {
+                        en: "cluster the NAS features as they are",
+                        fr: "regrouper les caractéristiques NAS telles quelles",
+                    },
+                ),
+            ],
+        },
+        "select_nb_of_most_variable_features" => &Hint {
+            kind: "int or empty",
+            summary: Text {
+                en: "Seurat: the most variable NAS features kept before ScaleData.",
+                fr: "Seurat : les caractéristiques NAS les plus variables gardées avant ScaleData.",
+            },
+            options: &[
+                (
+                    "empty",
+                    Text {
+                        en: "every feature (default)",
+                        fr: "toutes les caractéristiques (défaut)",
+                    },
+                ),
+                (
+                    "N",
+                    Text {
+                        en: "the top N by vst, at most columns × statistics",
+                        fr: "les N premières par vst, au plus colonnes × statistiques",
+                    },
+                ),
+            ],
+        },
+        "n_neighbors" => &Hint {
+            kind: "int",
+            summary: Text {
+                en: "UMAP neighbourhood size. Also caps k_cluster.",
+                fr: "Taille du voisinage d'UMAP. Plafonne aussi k_cluster.",
+            },
+            options: &[],
+        },
+        "min_dist" => &Hint {
+            kind: "float",
+            summary: Text {
+                en: "How tightly UMAP packs points: smaller = tighter.",
+                fr: "À quel point UMAP tasse les points : plus petit = plus serré.",
+            },
+            options: &[],
+        },
+        "umap_mode" => &Hint {
+            kind: "string",
+            summary: Text {
+                en: "Which UMAP is reproduced.",
+                fr: "Quelle UMAP est reproduite.",
+            },
+            options: &[
+                (
+                    "umap-learn",
+                    Text {
+                        en: "Python's UMAP on the features (default)",
+                        fr: "l'UMAP de Python sur les caractéristiques (défaut)",
+                    },
+                ),
+                (
+                    "seurat",
+                    Text {
+                        en: "ScaleData, PCA, then uwot's UMAP",
+                        fr: "ScaleData, ACP, puis l'UMAP d'uwot",
+                    },
+                ),
+            ],
+        },
+        "n_pcs" => &Hint {
+            kind: "int",
+            summary: Text {
+                en: "Seurat: principal components UMAP runs on (≤ 50).",
+                fr: "Seurat : composantes principales sur lesquelles tourne UMAP (≤ 50).",
+            },
+            options: &[],
+        },
+        "dim_clust" => &Hint {
+            kind: "int",
+            summary: Text {
+                en: "Dimensions of the projection the clusterer reads.",
+                fr: "Dimensions de la projection que lit le regroupement.",
+            },
+            options: &[],
+        },
+        "k_cluster" => &Hint {
+            kind: "int",
+            summary: Text {
+                en: "Neighbours of the graph leiden partitions.",
+                fr: "Voisins du graphe que partitionne leiden.",
+            },
+            options: &[],
+        },
+        "n_clusters" => &Hint {
+            kind: "int",
+            summary: Text {
+                en: "Number of niches (gmm, spectral).",
+                fr: "Nombre de niches (gmm, spectral).",
+            },
+            options: &[],
+        },
+        "resolution" => &Hint {
+            kind: "float",
+            summary: Text {
+                en: "Leiden granularity: lower = fewer niches.",
+                fr: "Granularité de Leiden : plus bas = moins de niches.",
+            },
+            options: &[],
+        },
+        "min_cluster_size" => &Hint {
+            kind: "int",
+            summary: Text {
+                en: "HDBSCAN minimum size. Unused: no CPU implementation.",
+                fr: "Taille minimale HDBSCAN. Inutilisé : pas d'implémentation CPU.",
+            },
+            options: &[],
+        },
+        "Number of shuffle" => &Hint {
+            kind: "int",
+            summary: Text {
+                en: "Randomisations building the null distribution.",
+                fr: "Permutations construisant la distribution nulle.",
+            },
+            options: &[],
+        },
+        "Edges method" => &Hint {
+            kind: "string",
+            summary: Text {
+                en: "How isolated cells are reconnected.",
+                fr: "Comment les cellules isolées sont reconnectées.",
+            },
+            options: &[
+                (
+                    "delaunay",
+                    Text {
+                        en: "shortest untrimmed edges; shows the trimming",
+                        fr: "arêtes non coupées les plus courtes ; affiche la coupe",
+                    },
+                ),
+                (
+                    "knn",
+                    Text {
+                        en: "nearest neighbours",
+                        fr: "plus proches voisines",
+                    },
+                ),
+            ],
+        },
+        "Min neighbors" => &Hint {
+            kind: "int",
+            summary: Text {
+                en: "Neighbours each cell keeps after trimming.",
+                fr: "Voisins que chaque cellule garde après la coupe.",
+            },
+            options: &[],
+        },
+        "Trim distance ratio" => &Hint {
+            kind: "float",
+            summary: Text {
+                en: "Cut edges longer than ratio × the reference edge. Default 2.",
+                fr: "Coupe les arêtes plus longues que ratio × l'arête de référence. Défaut 2.",
+            },
+            options: &[],
+        },
+        "Trim number of edges" => &Hint {
+            kind: "int",
+            summary: Text {
+                en: "Which shortest edge is the reference (n-th). Default 3.",
+                fr: "Quelle arête la plus courte sert de référence (la n-ième). Défaut 3.",
+            },
+            options: &[],
+        },
+        "Trim min distance" => &Hint {
+            kind: "float",
+            summary: Text {
+                en: "Edges shorter than this are never cut. Default 0.",
+                fr: "Les arêtes plus courtes ne sont jamais coupées. Défaut 0.",
+            },
+            options: &[],
+        },
+        "Trim distance" => &Hint {
+            kind: "float or empty",
+            summary: Text {
+                en: "Cut every edge at or above this length. Empty: none.",
+                fr: "Coupe toute arête de cette longueur ou plus. Vide : aucune.",
+            },
+            options: &[],
+        },
+        "CPU" => &Hint {
+            kind: "int",
+            summary: Text {
+                en: "Cores used for parallel processing.",
+                fr: "Coeurs utilisés pour le calcul parallèle.",
+            },
+            options: &[],
+        },
         _ => return None,
     })
 }
@@ -88,13 +414,55 @@ pub fn tooltip(key: &str) -> Option<&'static str> {
 /// The last option of the `CPU` drop-down.
 pub const THREADS_MAX: &str = "max";
 
-/// The hover text of the Reduction box's `CPU`, which says more than the
-/// other sections' `CPU` does.
-const REDUCTION_CPU_TOOLTIP: &str = "Threads of the reduction (default: every core).\nmax: in seurat mode, also a parallel descent, not reproducible.";
+/// The hint of the Reduction box's `CPU`.
+const REDUCTION_CPU_TOOLTIP: Hint = Hint {
+    kind: "int or max",
+    summary: Text {
+        en: "Threads of the reduction.",
+        fr: "Threads de la réduction.",
+    },
+    options: &[
+        (
+            "1 … cores",
+            Text {
+                en: "same embedding, only the time changes (default: all)",
+                fr: "même plongement, seul le temps change (défaut : tous)",
+            },
+        ),
+        (
+            "max",
+            Text {
+                en: "seurat: parallel descent too, not reproducible",
+                fr: "seurat : descente parallèle aussi, non reproductible",
+            },
+        ),
+    ],
+};
 
-/// The hover text of the Tysserand `CPU`, the same drop-down as the
-/// Reduction box's.
-pub const TYSSERAND_CPU_TOOLTIP: &str = "Samples built at once (default and max: every core).";
+/// The hint of the Tysserand `CPU`, the same drop-down as the Reduction box's.
+pub const TYSSERAND_CPU_TOOLTIP: Hint = Hint {
+    kind: "int or max",
+    summary: Text {
+        en: "Samples built at the same time.",
+        fr: "Échantillons construits en même temps.",
+    },
+    options: &[
+        (
+            "1 … cores",
+            Text {
+                en: "that many, capped by the samples",
+                fr: "autant, plafonné par les échantillons",
+            },
+        ),
+        (
+            "max",
+            Text {
+                en: "every core (default)",
+                fr: "tous les coeurs (défaut)",
+            },
+        ),
+    ],
+};
 
 /// The kind of editor a key gets.
 #[derive(Debug, Clone, PartialEq)]
@@ -132,7 +500,7 @@ pub enum FieldKind {
 pub struct Field {
     pub key: String,
     pub kind: FieldKind,
-    pub tooltip: Option<&'static str>,
+    pub tooltip: Option<&'static Hint>,
     /// Cleared when the chosen algorithm makes the parameter irrelevant.
     pub enabled: bool,
 }
@@ -211,7 +579,7 @@ impl Field {
         Self {
             key: key.to_string(),
             kind: FieldKind::Choice { options, selected },
-            tooltip: Some(REDUCTION_CPU_TOOLTIP),
+            tooltip: Some(&REDUCTION_CPU_TOOLTIP),
             enabled: true,
         }
     }
@@ -502,6 +870,49 @@ mod tests {
         let mut field = Field::for_key("Some free-text key", &Value::Null);
         field.set_text("niche_cluster");
         assert_eq!(field.value(), Value::String("niche_cluster".into()));
+    }
+
+    /// Every hint speaks both languages, its values included.
+    #[test]
+    fn every_hint_is_translated() {
+        let keys = [
+            "order",
+            "stat_funcs",
+            "stat_names",
+            "clusterer_type",
+            "metric",
+            "normalize",
+            "reducer_type",
+            "select_nb_of_most_variable_features",
+            "n_neighbors",
+            "min_dist",
+            "umap_mode",
+            "n_pcs",
+            "dim_clust",
+            "k_cluster",
+            "n_clusters",
+            "resolution",
+            "min_cluster_size",
+            "Number of shuffle",
+            "Edges method",
+            "Min neighbors",
+            "Trim distance ratio",
+            "Trim number of edges",
+            "Trim min distance",
+            "Trim distance",
+            "CPU",
+        ];
+        let hints = keys
+            .iter()
+            .map(|key| tooltip(key).unwrap_or_else(|| panic!("`{key}` has no hint")))
+            .chain([&REDUCTION_CPU_TOOLTIP, &TYSSERAND_CPU_TOOLTIP]);
+        for hint in hints {
+            let texts = std::iter::once(hint.summary).chain(hint.options.iter().map(|(_, t)| *t));
+            for text in texts {
+                assert!(!text.en.is_empty() && !text.fr.is_empty(), "{hint:?}");
+                assert_ne!(text.en, text.fr, "{hint:?}");
+            }
+        }
     }
 
     #[test]

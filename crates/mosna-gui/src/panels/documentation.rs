@@ -375,20 +375,20 @@ fn code(caption: &str, lines: &[&'static str], ui: &mut egui::Ui) {
         });
 }
 
-/// The red of a value a parameter can take.
-const OPTION_VALUE: egui::Color32 = theme::LOG_ERROR;
-/// The green of a parameter's type.
-const PARAMETER_KIND: egui::Color32 = theme::LOG_SUCCESS;
-
 /// One card per parameter: the name in italics and its type in green, the
 /// summary in italics in a grey box, each value in bold red with what it does
-/// underneath, then the details.
+/// underneath, then the details. A rule separates one card from the next.
 fn parameters(
     rows: &[crate::docs::ParameterRow],
     language: crate::docs::Language,
     ui: &mut egui::Ui,
 ) {
-    for row in rows {
+    for (index, row) in rows.iter().enumerate() {
+        if index > 0 {
+            ui.add_space(6.0);
+            ui.separator();
+            ui.add_space(6.0);
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 egui::RichText::new(row.name)
@@ -399,7 +399,7 @@ fn parameters(
             );
             ui.label(
                 egui::RichText::new(row.kind)
-                    .color(PARAMETER_KIND)
+                    .color(theme::PARAMETER_KIND)
                     .monospace()
                     .size(theme::size::MONO),
             );
@@ -425,7 +425,7 @@ fn parameters(
                 ui.vertical(|ui| {
                     ui.label(
                         egui::RichText::new(option.value)
-                            .color(OPTION_VALUE)
+                            .color(theme::PARAMETER_VALUE)
                             .size(theme::size::BODY)
                             .strong(),
                     );
@@ -445,7 +445,6 @@ fn parameters(
                     .size(theme::size::BODY),
             );
         }
-        ui.add_space(14.0);
     }
 }
 

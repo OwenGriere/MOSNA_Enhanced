@@ -16,6 +16,8 @@ pub mod sensitivity;
 pub mod top_bar;
 pub mod viewer;
 
+use crate::docs::Language;
+use crate::model::field::Hint;
 use crate::theme;
 
 /// A drop-down for choosing several things at once.
@@ -221,7 +223,7 @@ pub fn label_column_for<'a>(ui: &egui::Ui, labels: impl IntoIterator<Item = &'a 
 pub fn field_row<R>(
     ui: &mut egui::Ui,
     label: egui::RichText,
-    tooltip: Option<&str>,
+    tooltip: Option<(&str, &Hint, Language)>,
     label_width: f32,
     control: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
@@ -265,10 +267,60 @@ pub fn field_row<R>(
 }
 
 /// A row's label, with its explanation on hover if it has one.
-fn caption(ui: &mut egui::Ui, label: egui::RichText, tooltip: Option<&str>) {
+fn caption(ui: &mut egui::Ui, label: egui::RichText, tooltip: Option<(&str, &Hint, Language)>) {
     let response = ui.add(egui::Label::new(label).wrap());
-    if let Some(tooltip) = tooltip {
-        response.on_hover_text(tooltip);
+    if let Some((name, hint, language)) = tooltip {
+        response.on_hover_ui(|ui| hint_ui(ui, name, hint, language));
+    }
+}
+
+/// A parameter's hover hint, in the manual's colours: a grey header with the
+/// name in italics, its type in green and the summary, then each value in
+/// bold red with what it does.
+pub fn hint_ui(ui: &mut egui::Ui, name: &str, hint: &Hint, language: Language) {
+    ui.set_max_width(380.0);
+    egui::Frame::new()
+        .fill(theme::SURFACE)
+        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(4))
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    egui::RichText::new(name)
+                        .color(theme::TEXT)
+                        .size(theme::size::LABEL)
+                        .italics()
+                        .strong(),
+                );
+                ui.label(
+                    egui::RichText::new(hint.kind)
+                        .color(theme::PARAMETER_KIND)
+                        .monospace()
+                        .size(theme::size::SMALL),
+                );
+            });
+            ui.label(
+                egui::RichText::new(hint.summary.get(language))
+                    .color(theme::TEXT)
+                    .size(theme::size::SMALL)
+                    .italics(),
+            );
+        });
+    for (value, text) in hint.options {
+        ui.add_space(2.0);
+        ui.label(
+            egui::RichText::new(*value)
+                .color(theme::PARAMETER_VALUE)
+                .size(theme::size::SMALL)
+                .strong(),
+        );
+        ui.label(
+            egui::RichText::new(text.get(language))
+                .color(theme::TEXT)
+                .size(theme::size::SMALL),
+        );
     }
 }
 

@@ -403,7 +403,10 @@ fn parameters_carry_their_explanatory_tooltip() {
     let field = form
         .field("Niche Analysis", "Aggregated nodes", "resolution")
         .unwrap();
-    let tooltip = field.tooltip.unwrap_or_default();
+    let tooltip = field
+        .tooltip
+        .map(|hint| hint.summary.en)
+        .unwrap_or_default();
     assert!(tooltip.contains("Leiden"), "got `{tooltip}`");
 }
 
