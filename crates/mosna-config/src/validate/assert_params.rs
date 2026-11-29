@@ -253,6 +253,28 @@ fn assert_niche_subsection(c: &Value) -> Result<()> {
             ))
         }
     }
+    // `FindVariableFeatures`' `nfeatures`. Optional: without it, every column.
+    match c.get("n_variable_features") {
+        None | Some(Value::Null) => {}
+        Some(value) if value.as_i64().is_some_and(|n| n >= 1) => {}
+        Some(_) => {
+            return Err(ConfigError::assertion(
+                "n_variable_features must be an integer of at least 1, or null",
+            ))
+        }
+    }
+    // The reduction's thread count. Optional: without it the section's own
+    // `CPU`, then every core, is used.
+    match c.get("CPU") {
+        None | Some(Value::Null) => {}
+        Some(value) if value.as_i64().is_some_and(|n| n >= 1) => {}
+        Some(Value::String(text)) if text.trim().eq_ignore_ascii_case("max") => {}
+        Some(_) => {
+            return Err(ConfigError::assertion(
+                "CPU must be an integer of at least 1, or max",
+            ))
+        }
+    }
 
     // Numbers, not floats. `min_dist: 0` is the first value of any sweep that
     // walks `min_dist` from zero, and YAML spells it as an integer; refusing it
@@ -668,6 +690,13 @@ normalize: all
         assert!(check(&format!("{base}umap_mode: seurat\nn_pcs: 30\n")).is_ok());
         assert!(check(&format!("{base}umap_mode: uwot\n")).is_err());
         assert!(check(&format!("{base}umap_mode: 3\n")).is_err());
+        assert!(check(&format!("{base}CPU: 4\n")).is_ok());
+        assert!(check(&format!("{base}CPU: 0\n")).is_err());
+        assert!(check(&format!("{base}CPU: max\n")).is_ok());
+        assert!(check(&format!("{base}n_variable_features: 2000\n")).is_ok());
+        assert!(check(&format!("{base}n_variable_features: null\n")).is_ok());
+        assert!(check(&format!("{base}n_variable_features: 0\n")).is_err());
+        assert!(check(&format!("{base}CPU: four\n")).is_err());
         assert!(check(&format!("{base}n_pcs: 0\n")).is_err());
         assert!(check(&format!("{base}n_pcs: ten\n")).is_err());
         // The former key is ignored, whatever it holds.

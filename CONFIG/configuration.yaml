@@ -34,14 +34,14 @@ Niche Analysis:
   Plot Network: true
   X coordinates column for niches: null
   Y coordinates column for niches: null
-  CPU: 20
   Aggregated nodes:
     reducer_type: umap
+    umap_mode: umap-learn
+    CPU: 20
     dim_clust: 2
     n_neighbors: 20
     metric: manhattan
     min_dist: 0.0
-    umap_mode: umap-learn
     n_pcs: 30
     clusterer_type: gmm
     k_cluster: 20
@@ -54,11 +54,12 @@ Niche Analysis:
     stat_names: [mean, std]
   Per sample:
     reducer_type: umap
+    umap_mode: umap-learn
+    CPU: 20
     dim_clust: 3
     n_neighbors: 20
     metric: cosine
     min_dist: 0.0
-    umap_mode: umap-learn
     n_pcs: 30
     clusterer_type: gmm
     k_cluster: 20

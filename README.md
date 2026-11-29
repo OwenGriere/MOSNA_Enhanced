@@ -318,11 +318,20 @@ therefore taken for a run of either mode: those started from a PCA layout.
 `umap_mode` and `n_pcs` can be swept over in a sensitivity analysis like
 `metric`. Both modes are seeded, so either gives the same embedding twice.
 
-The Seurat mode departs from R in two places. Its random streams are this
-port's own. Its SVD is exact rather than `irlba`, which gives the same
-components up to sign. Its gradient descent is sequential, as uwot's is by
-default, so it is the slower mode: on 200 000 cells it took about four
-minutes, against under one for umap-learn.
+The Seurat mode departs from R in one place: its random streams are this
+port's own, `irlba`'s start vector among them, so its principal components
+agree with R's to `irlba`'s tolerance (1e-5) rather than to the bit, with
+their signs fixed (largest loading positive). The PCA is a port of `irlba`
+working from matrix-vector products alone: neither the scaled matrix nor a
+features × features one is stored, so a NAS table of a whole transcriptome —
+two statistics per gene, tens of thousands of columns — goes through. On 16
+cores, 20 000 cells × 40 000 columns took about 30 seconds.
+
+Its gradient descent is sequential, as uwot's is by default, so it is the
+slower mode: on 200 000 cells it took about four minutes, against under one
+for umap-learn. `CPU: max` runs that descent on every core too, as uwot does
+with `n_sgd_threads > 1` — faster, but the embedding then changes from run to
+run; any number of threads leaves it sequential and reproducible.
 
 `n_neighbors` counts the cell itself, as in umap-learn: `n_neighbors: 20` links
 each cell to its 19 nearest other cells.

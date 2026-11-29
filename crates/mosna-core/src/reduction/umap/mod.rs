@@ -24,7 +24,6 @@
 //! reference output to match. This implementation is deterministic instead:
 //! same input and seed, same embedding, whatever the machine or thread count.
 
-pub mod annoy;
 pub mod find_ab_params;
 pub mod fuzzy_simplicial_set;
 pub mod init_layout;
@@ -32,6 +31,7 @@ pub mod knn_graph;
 pub mod metric;
 pub mod nn_descent;
 pub mod optimize_layout;
+pub mod rannoy;
 pub mod seurat;
 pub mod smooth_knn_dist;
 pub mod spectral_layout;
@@ -129,6 +129,12 @@ pub struct UmapParams {
     /// Principal components the Seurat flavour reduces — `RunUMAP(dims =
     /// 1:n_pcs)`, clamped to what `RunPCA` computes. Unused by umap-learn.
     pub n_pcs: usize,
+    /// Run the Seurat flavour's gradient descent on every thread of the pool,
+    /// as uwot does with `n_sgd_threads > 1`: concurrent updates of a shared
+    /// layout, so the embedding is no longer reproducible from run to run.
+    /// Off, it stays on one thread, uwot's default. Unused by umap-learn,
+    /// whose descent is parallel and reproducible anyway.
+    pub parallel_sgd: bool,
     pub seed: u64,
 }
 
@@ -147,6 +153,7 @@ impl Default for UmapParams {
             local_connectivity: 1.0,
             flavor: Flavor::UmapLearn,
             n_pcs: 30,
+            parallel_sgd: false,
             seed: 42,
         }
     }
@@ -413,6 +420,27 @@ mod tests {
             mean_of(&embedding, per_blob..2 * per_blob),
         );
         assert!(((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt() > 2.0);
+    }
+
+    /// Both modes, end to end: the thread count changes the time alone.
+    #[test]
+    fn neither_flavour_depends_on_the_thread_count() {
+        let data = two_blobs(2500); // 5000 rows: the approximate searches
+        for flavor in [Flavor::UmapLearn, Flavor::Seurat] {
+            let params = UmapParams {
+                flavor,
+                n_epochs: 5,
+                ..UmapParams::default()
+            };
+            let on = |threads: usize| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .unwrap()
+                    .install(|| umap(&data, 5000, 8, &params).unwrap())
+            };
+            assert_eq!(on(1), on(4), "{flavor:?}");
+        }
     }
 
     #[test]

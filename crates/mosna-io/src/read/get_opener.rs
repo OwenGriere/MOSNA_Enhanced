@@ -100,6 +100,29 @@ pub fn read_table_columns(
     }
 }
 
+/// Read `columns` batch by batch, dispatching on the extension.
+///
+/// Parquet is read `batch_rows` rows at a time with the projection pushed into
+/// the reader. The delimited formats cannot be read by halves here: they are
+/// parsed in full and handed over as one batch.
+pub fn for_each_batch(
+    path: impl AsRef<Path>,
+    extension: Extension,
+    columns: &[&str],
+    batch_rows: usize,
+    f: impl FnMut(&Table) -> Result<()>,
+) -> Result<()> {
+    match extension {
+        Extension::Parquet => {
+            read_parquet::for_each_parquet_batch(path, Some(columns), batch_rows, f)
+        }
+        Extension::Csv | Extension::Tsv => {
+            let mut f = f;
+            f(&read_csv::read_delimited(path, extension.delimiter())?)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2,6 +2,15 @@
 //! port of Spotify's Annoy (`annoylib.h`), the index uwot builds when Seurat's
 //! `RunUMAP` searches for neighbours.
 //!
+//! # The name
+//!
+//! `RAnnoy` is the Rust Annoy. It is **not** Seurat's `nn.method = "rann"`:
+//! that option calls `RANN::nn2`, a wrapper of Arya and Mount's ANN library
+//! (kd-trees, exact with `eps = 0`), and only in `FindNeighbors`. `RunUMAP`
+//! never touches RANN: uwot reaches Annoy through RcppAnnoy, the C++
+//! `annoylib.h` bound to R — compiled, not recoded in R — and that C++ is what
+//! is ported here.
+//!
 //! # Why a port and not a crate
 //!
 //! The crates that carry the name either only *read* indices built by the C++
@@ -81,7 +90,7 @@ enum Node {
 }
 
 /// A built forest over a row-major matrix.
-pub struct Annoy<'a> {
+pub struct RAnnoy<'a> {
     data: &'a [Scalar],
     n_items: usize,
     f: usize,
@@ -95,7 +104,7 @@ pub struct Annoy<'a> {
     roots: Vec<u32>,
 }
 
-impl<'a> Annoy<'a> {
+impl<'a> RAnnoy<'a> {
     /// Build `n_trees` trees over `data`, `n_items` rows of `f` columns.
     pub fn build(
         data: &'a [Scalar],
@@ -110,7 +119,7 @@ impl<'a> Annoy<'a> {
             .into_par_iter()
             .map(|i| dot(&data[i * f..(i + 1) * f], &data[i * f..(i + 1) * f]))
             .collect();
-        let mut index = Annoy {
+        let mut index = RAnnoy {
             data,
             n_items,
             f,
@@ -456,7 +465,7 @@ mod tests {
         let n = 200;
         let data = grid(n);
         for metric in [Metric::Euclidean, Metric::Manhattan, Metric::Cosine] {
-            let index = Annoy::build(&data, n, 3, metric, 10, 7);
+            let index = RAnnoy::build(&data, n, 3, metric, 10, 7);
             for query in [0, 57, 199] {
                 // A search wider than the cohort visits every point.
                 let found = index.query(query, 5, 10 * n);
@@ -481,7 +490,7 @@ mod tests {
     #[test]
     fn identical_rows_do_not_stall_the_build() {
         let data = vec![1.0 as Scalar; 3 * 500];
-        let index = Annoy::build(&data, 500, 3, Metric::Euclidean, 4, 1);
+        let index = RAnnoy::build(&data, 500, 3, Metric::Euclidean, 4, 1);
         let found = index.query(10, 30, 600);
         assert_eq!(found.len(), 30);
         assert!(found.iter().all(|&(_, d)| d == 0.0));
@@ -495,8 +504,8 @@ mod tests {
             .num_threads(1)
             .build()
             .unwrap();
-        let a = one.install(|| Annoy::build(&data, n, 3, Metric::Cosine, 8, 3).query(5, 10, 160));
-        let b = Annoy::build(&data, n, 3, Metric::Cosine, 8, 3).query(5, 10, 160);
+        let a = one.install(|| RAnnoy::build(&data, n, 3, Metric::Cosine, 8, 3).query(5, 10, 160));
+        let b = RAnnoy::build(&data, n, 3, Metric::Cosine, 8, 3).query(5, 10, 160);
         assert_eq!(a, b);
     }
 }

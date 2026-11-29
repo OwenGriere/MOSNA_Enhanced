@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use mosna_config::model::niche_params::{
-    ClustererType, Metric as ConfigMetric, NicheParams, ReducerType, UmapMode,
+    ClustererType, Cpu, Metric as ConfigMetric, NicheParams, ReducerType, UmapMode,
 };
 use mosna_config::validate::assert_params::{assert_params, Analysis};
 use mosna_config::{save_config, section, NicheAnalysisConfig, RawConfig};
@@ -35,6 +35,7 @@ use crate::niche_lock::RegisterLock;
 use crate::niche_record::{self, Outcome, PerSampleRecord, Record, Rendering};
 use crate::niche_runs::{Catalogue, PerSampleRun, RunNumbers, Status};
 use crate::progress::{Progress, Subject};
+use crate::verif_cpu::verif_cpu;
 
 /// How the two processing methods are spelled in the run register.
 const MODE_AGGREGATED: &str = "aggregated";
@@ -234,6 +235,17 @@ pub fn niche_analysis_in(
     };
 
     if settings.processing_method.with_aggregation() {
+        let use_attributes = variable_attributes(
+            &settings,
+            &net_dir,
+            extension,
+            &data_index,
+            &digest.fingerprint,
+            &use_attributes,
+            &settings.aggregated,
+            working_dir,
+            progress,
+        )?;
         let stems = Stems::claim(
             &settings.aggregated,
             &aggregate_columns,
@@ -272,6 +284,19 @@ pub fn niche_analysis_in(
     }
 
     if settings.processing_method.per_sample() {
+        // One selection over the whole cohort, so every sample aggregates the
+        // same columns and their niches stay comparable.
+        let use_attributes = variable_attributes(
+            &settings,
+            &net_dir,
+            extension,
+            &data_index,
+            &digest.fingerprint,
+            &use_attributes,
+            &settings.per_sample,
+            working_dir,
+            progress,
+        )?;
         // Each sample claims its own numbers when its turn comes, and is
         // recorded as it finishes. They used to be handed out in one pass
         // because the register was not written until the whole loop ended — so
@@ -1228,11 +1253,10 @@ fn load_or_compute_features(
     // by another run sharing this aggregation, or left over from a version that
     // wrote something else. Either way the answer is to compute it again.
     let cached = (cache.is_file() && niche_cache::came_from(&cache, &stems.features_source))
-        .then(|| read_table(&cache, Extension::Parquet).ok())
-        .flatten()
-        .and_then(|table| {
-            VarAggreg::from_table(&table, &settings.patient_column, sample_column).ok()
-        });
+        .then(|| {
+            VarAggreg::read_parquet_cache(&cache, &settings.patient_column, sample_column).ok()
+        })
+        .flatten();
 
     if let Some(cached) = cached {
         // The name already carries the settings, so what is left to check is
@@ -1257,6 +1281,10 @@ fn load_or_compute_features(
         progress.info("[INFO] Cached features do not match the cohort, recomputing");
     }
 
+    progress.info(&format!(
+        "[INFO] NAS aggregation: {} CPU (every core of this machine)",
+        crate::verif_cpu::available_cores()
+    ));
     // The feature computation alone: the clock is handed down to where the
     // networks have been read and the aggregation starts.
     let clock = std::sync::Arc::new(mosna_core::timing::ComputeClock::new());
@@ -1271,8 +1299,13 @@ fn load_or_compute_features(
     )?;
     progress.timing(crate::stage::AGGREGATION, Some(clock.seconds()));
     crate::progress::report_samples(progress, crate::stage::AGGREGATION, &clock);
-    let table = var_aggreg.to_table(&settings.patient_column, sample_column)?;
-    niche_cache::write_table(&cache, &stems.features_source, &table)?;
+    niche_cache::write_features(
+        &cache,
+        &stems.features_source,
+        &var_aggreg,
+        &settings.patient_column,
+        sample_column,
+    )?;
     Ok(var_aggreg)
 }
 
@@ -1313,6 +1346,7 @@ fn cached_reduce(
         None => {
             if stems.reduces {
                 progress.info("[PROCESS] Reduction of Spatial Niches");
+                progress.info(&reduction_threads(params, var_aggreg.n_rows).describe(params));
             }
             let start = std::time::Instant::now();
             let input = project(var_aggreg, params)?;
@@ -1376,6 +1410,108 @@ fn cached_cluster(
     }
 }
 
+/// The columns a mode aggregates: those configured, or the `n_variable_features`
+/// most variable of them, as Seurat's `FindVariableFeatures(vst)` ranks them
+/// over the whole cohort.
+///
+/// The selection reads every nodes file twice, so it is cached under
+/// `temp/intermediate_files/variable_features/`, keyed by the cohort, the
+/// columns and the count; the full table of statistics is written beside it,
+/// for anyone who wants to know why a gene was kept.
+#[allow(clippy::too_many_arguments)]
+fn variable_attributes(
+    settings: &NicheAnalysisConfig,
+    net_dir: &Path,
+    extension: Extension,
+    data_index: &[SampleId],
+    cohort_fingerprint: &str,
+    use_attributes: &[String],
+    params: &NicheParams,
+    working_dir: &Path,
+    progress: &dyn Progress,
+) -> Result<Vec<String>> {
+    if settings.make_onehot() {
+        return Ok(use_attributes.to_vec());
+    }
+    let Some(k) = params.variable_features_for(use_attributes) else {
+        return Ok(use_attributes.to_vec());
+    };
+    let key = json!({
+        "method": "vst",
+        "n": k,
+        "span": mosna_core::nas::variable_features::LOESS_SPAN,
+        "columns": use_attributes,
+        "cohort": cohort_fingerprint,
+    });
+    let digest = niche_record::fingerprint(&key, None, &serde_json::Value::Null);
+    let dir = working_dir.join("temp/intermediate_files/variable_features");
+    let selection = dir.join(format!("vst_{digest}.json"));
+    let table = dir.join(format!("vst_{digest}.csv"));
+
+    if let Some(selected) = std::fs::read_to_string(&selection)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .filter(|stored| stored.get("key") == Some(&key))
+        .and_then(|stored| serde_json::from_value::<Vec<String>>(stored["selected"].clone()).ok())
+        .filter(|selected| selected.len() == k)
+    {
+        progress.info(&format!(
+            "[INFO] Reusing the cached variable features: {k} of {} columns",
+            use_attributes.len()
+        ));
+        return Ok(selected);
+    }
+
+    progress.info(&format!(
+        "[PROCESS] Variable features (vst): keeping {k} of {} columns",
+        use_attributes.len()
+    ));
+    let files = mosna_core::nas::variable_features::NodesFiles {
+        net_dir: net_dir.to_path_buf(),
+        extension,
+        patient_column: settings.patient_column.clone(),
+        sample_column: settings.sample_column.clone(),
+    };
+    let found = mosna_core::nas::variable_features::find_variable_features(
+        &files,
+        data_index,
+        use_attributes,
+        k,
+    )?;
+
+    create_dir_all(&dir)?;
+    let mut csv =
+        String::from("feature,mean,variance,variance_expected,variance_standardized,rank\n");
+    for row in &found.rows {
+        csv.push_str(&format!(
+            "{},{},{},{},{},{}\n",
+            row.name,
+            row.mean,
+            row.variance,
+            row.variance_expected,
+            row.variance_standardized,
+            row.rank.map_or(String::new(), |r| r.to_string()),
+        ));
+    }
+    let write = |path: &Path, text: &str| {
+        std::fs::write(path, text).map_err(|source| PipelineError::Write {
+            path: path.to_path_buf(),
+            source,
+        })
+    };
+    write(&table, &csv)?;
+    write(
+        &selection,
+        &json!({ "key": key, "selected": found.selected }).to_string(),
+    )?;
+    progress.info(&format!(
+        "[INFO] Variable features over {} cells written to {}",
+        found.n_cells,
+        table.display()
+    ));
+    Ok(found.selected)
+}
+
 fn compute_features(
     settings: &NicheAnalysisConfig,
     net_dir: &Path,
@@ -1421,6 +1557,62 @@ struct ClusterInput {
     reduced: bool,
 }
 
+/// How many threads a reduction runs on, and whether Seurat's descent joins
+/// them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ReductionThreads {
+    /// What the configuration asked for, `None` for every core.
+    requested: Option<Cpu>,
+    /// What the pool gets: the request capped by the machine and the cohort.
+    threads: usize,
+    /// `CPU: max` in the Seurat mode: uwot's `n_sgd_threads > 1`.
+    parallel_sgd: bool,
+}
+
+/// The sub-section's `CPU`, capped by the machine and the cohort.
+///
+/// Without one, and with a number, every parallel stage gets that many
+/// threads and the embedding does not depend on it: umap-learn's parallel
+/// phases are cut into a fixed number of blocks, and Seurat's descent stays on
+/// one thread as uwot's does by default. `max` takes every core and, in the
+/// Seurat mode, runs that descent on them too.
+fn reduction_threads(params: &NicheParams, n_rows: usize) -> ReductionThreads {
+    let asked = match params.cpu {
+        Some(Cpu::Count(n)) => n,
+        Some(Cpu::Max) | None => usize::MAX,
+    };
+    ReductionThreads {
+        requested: params.cpu,
+        threads: verif_cpu(asked, n_rows),
+        parallel_sgd: params.cpu == Some(Cpu::Max) && params.umap_mode == UmapMode::Seurat,
+    }
+}
+
+impl ReductionThreads {
+    /// The line the run log shows: what is used, and why it is that number.
+    fn describe(&self, params: &NicheParams) -> String {
+        let asked = match self.requested {
+            Some(Cpu::Count(n)) => n.to_string(),
+            Some(Cpu::Max) => "max".to_string(),
+            None => "unset, every core".to_string(),
+        };
+        let descent = match (params.umap_mode, self.parallel_sgd) {
+            (UmapMode::Seurat, true) => format!(
+                "; uwot gradient descent on {} threads (not reproducible run to run)",
+                self.threads
+            ),
+            (UmapMode::Seurat, false) => "; uwot gradient descent on 1 thread".to_string(),
+            (UmapMode::UmapLearn, _) => String::new(),
+        };
+        format!(
+            "[INFO] Reduction ({}): {} CPU used (CPU: {asked}; {} cores on this machine){descent}",
+            params.umap_mode.as_str(),
+            self.threads,
+            crate::verif_cpu::available_cores(),
+        )
+    }
+}
+
 /// Reduce the features, or hand them over unchanged.
 ///
 /// `reducer_type: none` is not a degenerate UMAP: the aggregated matrix goes to
@@ -1433,7 +1625,9 @@ fn project(var_aggreg: &VarAggreg, params: &NicheParams) -> Result<ClusterInput>
 
     match params.reducer_type {
         ReducerType::None => Ok(ClusterInput {
-            values: matrix.to_vec(),
+            // The clusterers read double precision; the copy is made here,
+            // where it is needed, and only without a reduction.
+            values: matrix.iter().map(|&v| v as f64).collect(),
             width,
             reduced: false,
         }),
@@ -1458,8 +1652,19 @@ fn project(var_aggreg: &VarAggreg, params: &NicheParams) -> Result<ClusterInput>
             // reduction runs in `umap::Scalar`, single precision like
             // umap-learn, while everything the pipeline writes to disk —
             // embedding, composition, figures — stays `f64`.
-            let narrowed: Vec<Scalar> = matrix.iter().map(|&v| v as Scalar).collect();
-            let embedding = umap(&narrowed, var_aggreg.n_rows, width, &umap_params)?;
+            // Already single precision, as umap-learn reads it: the reduction
+            // runs on the cohort table itself, without a copy.
+            let threads = reduction_threads(params, var_aggreg.n_rows);
+            let umap_params = UmapParams {
+                parallel_sgd: threads.parallel_sgd,
+                ..umap_params
+            };
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads.threads)
+                .build()
+                .map_err(|e| PipelineError::invalid(format!("reduction thread pool: {e}")))?;
+            let embedding =
+                pool.install(|| umap(matrix, var_aggreg.n_rows, width, &umap_params))?;
             Ok(ClusterInput {
                 values: embedding.into_iter().map(|v| v as f64).collect(),
                 width: params.dim_clust,
@@ -1478,7 +1683,7 @@ fn project(var_aggreg: &VarAggreg, params: &NicheParams) -> Result<ClusterInput>
 /// embedding of `NaN`s; without a reducer it would reach the clusterer
 /// directly. Both are refused, naming the cell so the offending column can be
 /// found.
-fn require_finite(values: &[f64], width: usize) -> Result<()> {
+fn require_finite(values: &[f32], width: usize) -> Result<()> {
     let Some(position) = values.iter().position(|value| !value.is_finite()) else {
         return Ok(());
     };
@@ -1838,12 +2043,41 @@ mod tests {
         NicheParams::from_value(&serde_yaml::from_str(yaml).unwrap())
     }
 
+    /// A number of threads keeps Seurat's descent on one; `max` alone makes
+    /// it parallel, and only in the Seurat mode.
+    #[test]
+    fn the_reduction_threads_follow_the_cpu_setting() {
+        let cores = crate::verif_cpu::available_cores();
+        let two = reduction_threads(&params("umap_mode: seurat\nCPU: 2\n"), 10_000);
+        assert_eq!(two.threads, 2.min(cores));
+        assert!(!two.parallel_sgd);
+
+        let max = reduction_threads(&params("umap_mode: seurat\nCPU: max\n"), 10_000);
+        assert_eq!(max.threads, cores.min(10_000));
+        assert!(max.parallel_sgd);
+
+        let unset = reduction_threads(&params("umap_mode: seurat\n"), 10_000);
+        assert_eq!(unset.threads, cores.min(10_000));
+        assert!(!unset.parallel_sgd);
+
+        let learn = reduction_threads(&params("umap_mode: umap-learn\nCPU: max\n"), 10_000);
+        assert!(!learn.parallel_sgd);
+        assert!(learn
+            .describe(&params("umap_mode: umap-learn\nCPU: max\n"))
+            .contains("CPU: max"));
+        // A cohort smaller than the request caps it.
+        assert_eq!(
+            reduction_threads(&params("CPU: 64\n"), 3).threads,
+            3.min(cores)
+        );
+    }
+
     /// Four cells, three features, numeric patient ids and no sample level.
     fn features(patients: &[&str]) -> VarAggreg {
         let n_rows = patients.len();
         VarAggreg {
             column_names: vec!["A mean".into(), "A std".into(), "B mean".into()],
-            values: (0..n_rows * 3).map(|i| i as f64 * 0.5).collect(),
+            values: (0..n_rows * 3).map(|i| i as f32 * 0.5).collect(),
             n_rows,
             patients: patients.iter().map(|p| p.to_string()).collect(),
             samples: vec![None; n_rows],
@@ -1854,7 +2088,7 @@ mod tests {
     /// numeric `Column to aggregate` would produce.
     fn features_with_a_hole(patients: &[&str], position: usize) -> VarAggreg {
         let mut aggreg = features(patients);
-        aggreg.values[position] = f64::NAN;
+        aggreg.values[position] = f32::NAN;
         aggreg
     }
 
@@ -1873,7 +2107,10 @@ mod tests {
         let input = project(&var_aggreg, &params("reducer_type: none\n")).unwrap();
 
         assert_eq!(input.width, expected_width, "one column per feature and id");
-        assert_eq!(input.values, expected);
+        assert_eq!(
+            input.values,
+            expected.iter().map(|&v| v as f64).collect::<Vec<_>>()
+        );
     }
 
     /// The clusterers read the matrix row by row, `width` values at a time: a

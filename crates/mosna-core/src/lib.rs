@@ -20,6 +20,7 @@ pub mod colormap;
 pub mod error;
 pub mod geometry;
 pub mod linalg;
+pub mod memory;
 pub mod nas;
 pub mod niches;
 pub mod reduction;

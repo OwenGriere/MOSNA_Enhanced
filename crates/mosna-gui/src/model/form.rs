@@ -26,17 +26,21 @@ const NICHE_REPLOT_KEYS: &[&str] = &[
     "Plot Network",
     "X coordinates column for niches",
     "Y coordinates column for niches",
-    "CPU",
 ];
 
-/// Keys of a niche sub-section, split into its three boxes.
+/// Keys of a niche sub-section, split into its boxes.
+///
+/// The variable-feature selection comes first: it decides which columns are
+/// aggregated, before anything is reduced.
+const NICHE_VARIABLE_KEYS: &[&str] = &["n_variable_features"];
 const NICHE_REDUCTION_KEYS: &[&str] = &[
     "reducer_type",
+    "umap_mode",
+    "CPU",
     "dim_clust",
     "n_neighbors",
     "metric",
     "min_dist",
-    "umap_mode",
     "n_pcs",
 ];
 
@@ -44,6 +48,11 @@ const NICHE_REDUCTION_KEYS: &[&str] = &[
 /// the file it writes back: `init` gave way to `umap_mode`, each mode starting
 /// its layout the way its implementation does.
 const RETIRED_NICHE_KEYS: &[&str] = &["init"];
+
+/// Keys the niche General tab no longer shows, dropped from the file it writes
+/// back: `CPU` moved into each sub-section's Reduction box, the only stage that
+/// reads it. A sub-section without its own takes this one's value.
+const RETIRED_NICHE_GENERAL_KEYS: &[&str] = &["CPU"];
 const NICHE_CLUSTERING_KEYS: &[&str] = &[
     "clusterer_type",
     "k_cluster",
@@ -317,11 +326,12 @@ impl Form {
     /// them all editable would invite the user to set something with no effect.
     ///
     /// The reduction picker does the same for its own box. `dim_clust`,
-    /// `min_dist`, `metric`, `umap_mode` and `n_pcs` are read by the reducer
+    /// `min_dist`, `metric`, `umap_mode`, `CPU` and `n_pcs` are read by the reducer
     /// alone, so `reducer_type: none` retires them; `n_pcs` is also retired by
-    /// the umap-learn mode, which reduces the features themselves. `n_neighbors` is not: it also caps
-    /// leiden's graph degree through `effective_k_cluster`, so it stays
-    /// editable with no reducer at all.
+    /// the umap-learn mode, which reduces the features themselves.
+    /// `n_neighbors` is retired by `none` too unless leiden is the clusterer:
+    /// it then still caps leiden's graph degree through `effective_k_cluster`,
+    /// whereas gmm and spectral never read it.
     ///
     /// Each rule is neutral when its own picker is absent, so a tab carrying
     /// only one of the two keeps everything the other governs.
@@ -371,7 +381,8 @@ impl Form {
                             "resolution" => is(&algorithm, &["leiden"]),
                             "n_clusters" => is(&algorithm, &["gmm", "spectral"]),
                             "min_cluster_size" => is(&algorithm, &["hdbscan"]),
-                            "dim_clust" | "min_dist" | "metric" | "umap_mode" => reduces,
+                            "dim_clust" | "min_dist" | "metric" | "umap_mode" | "CPU" => reduces,
+                            "n_neighbors" => reduces || is(&algorithm, &["leiden"]),
                             // Only Seurat reduces principal components first.
                             "n_pcs" => reduces && is(&mode, &["seurat"]),
                             _ => true,
@@ -381,6 +392,11 @@ impl Form {
             }
         }
     }
+}
+
+/// The cores this machine offers, the top of the `CPU` drop-down.
+fn available_cores() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
 /// Set `config[section][tab][key]`, creating the sub-section if needed.
@@ -399,12 +415,18 @@ fn set_nested(config: &mut RawConfig, section: &str, tab: &str, key: &str, value
 /// Remove the keys a niche sub-section no longer reads, so a configuration
 /// saved from the form does not carry them on.
 fn drop_retired(config: &mut RawConfig, section: &str, tab: &str) {
-    if section != "Niche Analysis" || tab == "General" {
+    if section != "Niche Analysis" {
         return;
     }
     let Value::Mapping(map) = config.section_mut(section) else {
         return;
     };
+    if tab == "General" {
+        for key in RETIRED_NICHE_GENERAL_KEYS {
+            map.remove(Value::String((*key).to_string()));
+        }
+        return;
+    }
     if let Some(Value::Mapping(inner)) = map.get_mut(Value::String(tab.to_string())) {
         for key in RETIRED_NICHE_KEYS {
             inner.remove(Value::String((*key).to_string()));
@@ -434,6 +456,14 @@ fn build_section(name: &str, body: &Value) -> Section {
     }
 
     let is_niche = name == "Niche Analysis";
+    // The section-level `CPU` a configuration from before the move carries:
+    // the starting value of a sub-section that has none of its own.
+    let section_cpu = if is_niche {
+        let at = general.iter().position(|(k, _)| k == "CPU");
+        at.map(|i| general.remove(i).1)
+    } else {
+        None
+    };
     let mut tabs = Vec::new();
 
     if !general.is_empty() {
@@ -469,14 +499,26 @@ fn build_section(name: &str, body: &Value) -> Section {
 
         // `umap_mode` and `n_pcs` are optional in the configuration: one
         // written before the keys existed has neither and runs with umap-learn.
-        // The box still shows both, filled with their defaults and placed after
-        // `min_dist`, so they can be changed without editing the file — the
+        // The box still shows both, filled with their defaults (`n_pcs` after
+        // `min_dist`, `umap_mode` moved under the reducer below), so they can be changed without editing the file — the
         // same treatment as the trimming keys. The retired `init` goes.
         let is_niche_tab = is_niche && (sub_name == "Aggregated nodes" || sub_name == "Per sample");
         if is_niche_tab {
             entries.retain(|(key, _)| !RETIRED_NICHE_KEYS.contains(&key.as_str()));
         }
         if is_niche_tab && entries.iter().any(|(key, _)| key == "reducer_type") {
+            // Optional too: without it every column is aggregated, which an
+            // empty box says and writes back as null.
+            if !entries.iter().any(|(k, _)| k == "n_variable_features") {
+                entries.insert(0, ("n_variable_features".to_string(), Value::Null));
+            }
+            if !entries.iter().any(|(k, _)| k == "CPU") {
+                let cpu = section_cpu
+                    .clone()
+                    .filter(|v| v.as_i64().is_some())
+                    .unwrap_or_else(|| Value::Number((available_cores() as u64).into()));
+                entries.push(("CPU".to_string(), cpu));
+            }
             let defaults: [(&str, Value); 2] = [
                 (
                     "umap_mode",
@@ -494,17 +536,38 @@ fn build_section(name: &str, body: &Value) -> Section {
                     .map_or(entries.len(), |i| i + 1);
                 entries.insert(at, (key.to_string(), default));
             }
+            // The mode decides what the rest of the box means — which
+            // defaults fill it, whether `n_pcs` applies — so it is shown
+            // right under the reducer, and the threads it runs on right under
+            // it, whatever order the file uses.
+            for (key, after) in [("umap_mode", "reducer_type"), ("CPU", "umap_mode")] {
+                if let Some(from) = entries.iter().position(|(k, _)| k == key) {
+                    let moved = entries.remove(from);
+                    let at = entries
+                        .iter()
+                        .position(|(k, _)| k == after)
+                        .map_or(0, |i| i + 1);
+                    entries.insert(at, moved);
+                }
+            }
         }
 
-        let groups = if is_niche && (sub_name == "Aggregated nodes" || sub_name == "Per sample") {
-            grouped(
+        let groups = if is_niche_tab {
+            let mut groups = grouped(
                 &entries,
                 &[
+                    ("Variable features", NICHE_VARIABLE_KEYS),
                     ("Reduction", NICHE_REDUCTION_KEYS),
                     ("Clustering", NICHE_CLUSTERING_KEYS),
                     ("Niche Normalisation", NICHE_NORM_KEYS),
                 ],
-            )
+            );
+            for field in groups.iter_mut().flat_map(|g| g.fields.iter_mut()) {
+                if field.key == "CPU" {
+                    *field = Field::thread_count("CPU", &field.value(), available_cores());
+                }
+            }
+            groups
         } else {
             vec![Group::new(
                 sub_name.clone(),
@@ -889,7 +952,7 @@ Niche Analysis:
     }
 
     /// A configuration from before `umap_mode` — with or without the retired
-    /// `init` — opens on umap-learn and 30 components, after `min_dist`, and
+    /// `init` — opens on umap-learn (under `reducer_type`) and 30 components, and
     /// saving it drops `init` and writes both keys out.
     #[test]
     fn an_old_configuration_is_shown_and_saved_with_the_mode() {
@@ -905,7 +968,11 @@ Niche Analysis:
             Some("umap-learn")
         );
         assert_eq!(text_of_in(&form, section, tab, "n_pcs"), "30");
-        let reduction: Vec<&str> = form.sections[1].tabs[1].groups[0]
+        let reduction: Vec<&str> = form.sections[1].tabs[1]
+            .groups
+            .iter()
+            .find(|g| g.title == "Reduction")
+            .unwrap()
             .fields
             .iter()
             .map(|f| f.key.as_str())
@@ -914,11 +981,12 @@ Niche Analysis:
             reduction,
             [
                 "reducer_type",
+                "umap_mode",
+                "CPU",
                 "dim_clust",
                 "n_neighbors",
                 "metric",
                 "min_dist",
-                "umap_mode",
                 "n_pcs"
             ]
         );
@@ -1019,6 +1087,90 @@ Niche Analysis:
         assert!(form.is_enabled("Niche Analysis", "Aggregated nodes", "n_neighbors"));
         assert!(form.is_enabled("Niche Analysis", "Aggregated nodes", "resolution"));
         assert!(form.is_enabled("Niche Analysis", "Aggregated nodes", "clusterer_type"));
+    }
+
+    /// Without a reducer, and with a clusterer that builds no neighbour
+    /// graph, nothing reads `n_neighbors` any more.
+    #[test]
+    fn no_reduction_retires_n_neighbors_outside_leiden() {
+        let (section, tab) = ("Niche Analysis", "Aggregated nodes");
+        for algorithm in ["gmm", "spectral"] {
+            let mut form = form();
+            form.set_clusterer(section, tab, algorithm);
+            assert!(form.is_enabled(section, tab, "n_neighbors"));
+            form.set_reducer(section, tab, "none");
+            assert!(!form.is_enabled(section, tab, "n_neighbors"), "{algorithm}");
+            form.set_clusterer(section, tab, "leiden");
+            assert!(form.is_enabled(section, tab, "n_neighbors"));
+        }
+    }
+
+    /// The section-level `CPU` of an older file moves into each sub-section:
+    /// gone from the General tab, the starting value of both Reduction boxes,
+    /// and gone from the file on save while each sub-section writes its own.
+    #[test]
+    fn the_section_cpu_moves_into_the_reduction_boxes() {
+        let form = form();
+        let section = "Niche Analysis";
+        assert!(form.field(section, "General", "CPU").is_none());
+        let cores = available_cores();
+        let field = form.field(section, "Aggregated nodes", "CPU").unwrap();
+        assert_eq!(field.value(), Value::from(8usize.min(cores) as u64));
+
+        let mut saved = RawConfig::from_yaml_str(SAMPLE).unwrap();
+        form.apply_to(&mut saved);
+        let niche = saved.section(section).unwrap();
+        assert!(niche.get("CPU").is_none());
+        assert_eq!(
+            niche.get("Aggregated nodes").unwrap().get("CPU"),
+            Some(&Value::from(8usize.min(cores) as u64))
+        );
+    }
+
+    /// The threads belong to the reduction: no reducer, nothing to run them.
+    #[test]
+    fn no_reduction_retires_the_cpu() {
+        let mut form = form();
+        let (section, tab) = ("Niche Analysis", "Aggregated nodes");
+        assert!(form.is_enabled(section, tab, "CPU"));
+        form.set_reducer(section, tab, "none");
+        assert!(!form.is_enabled(section, tab, "CPU"));
+    }
+
+    /// `umap_mode` sits right under `reducer_type`, whether the file wrote it
+    /// elsewhere or left it out.
+    #[test]
+    fn umap_mode_follows_reducer_type() {
+        let keys_of = |form: &Form| -> Vec<String> {
+            form.sections
+                .iter()
+                .find(|s| s.name == "Niche Analysis")
+                .unwrap()
+                .tabs
+                .iter()
+                .find(|t| t.name == "Aggregated nodes")
+                .unwrap()
+                .groups
+                .iter()
+                .find(|g| g.title == "Reduction")
+                .unwrap()
+                .fields
+                .iter()
+                .map(|f| f.key.clone())
+                .collect()
+        };
+        let missing = form();
+        let written = Form::from_config(
+            &RawConfig::from_yaml_str(&SAMPLE.replace(
+                "    min_dist: 0.0\n",
+                "    min_dist: 0.0\n    umap_mode: seurat\n    n_pcs: 20\n",
+            ))
+            .unwrap(),
+        );
+        for form in [missing, written] {
+            let keys = keys_of(&form);
+            assert_eq!(&keys[..3], ["reducer_type", "umap_mode", "CPU"], "{keys:?}");
+        }
     }
 
     /// The two rules are independent: switching the reducer off must not

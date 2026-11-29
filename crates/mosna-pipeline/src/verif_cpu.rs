@@ -6,10 +6,14 @@
 /// spawning more workers than there are samples only adds scheduling overhead.
 /// At least one is always returned.
 pub fn verif_cpu(requested: usize, workload: usize) -> usize {
-    let available = std::thread::available_parallelism()
+    requested.min(available_cores()).min(workload.max(1)).max(1)
+}
+
+/// The cores this machine offers.
+pub fn available_cores() -> usize {
+    std::thread::available_parallelism()
         .map(|n| n.get())
-        .unwrap_or(1);
-    requested.min(available).min(workload.max(1)).max(1)
+        .unwrap_or(1)
 }
 
 #[cfg(test)]

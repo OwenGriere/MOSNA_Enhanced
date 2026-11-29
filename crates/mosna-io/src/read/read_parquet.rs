@@ -90,6 +90,55 @@ pub fn read_parquet_columns(path: impl AsRef<Path>, columns: &[&str]) -> Result<
     collect(builder, projected, path)
 }
 
+/// Read `columns` — every column when `None` — `batch_rows` rows at a time,
+/// handing each batch to `f` as a table of its own.
+///
+/// What a pass over a sample too large to hold at once needs: a nodes file
+/// with a column per gene, or a cached feature table of millions of rows. At
+/// most one batch is decoded at any time.
+pub fn for_each_parquet_batch(
+    path: impl AsRef<Path>,
+    columns: Option<&[&str]>,
+    batch_rows: usize,
+    mut f: impl FnMut(&Table) -> Result<()>,
+) -> Result<()> {
+    let path = path.as_ref();
+    let builder = open(path)?;
+    let file_schema = builder.schema().clone();
+    let (builder, schema) = match columns {
+        None => (builder, file_schema),
+        Some(columns) => {
+            let mut indices = Vec::with_capacity(columns.len());
+            for name in columns {
+                let (idx, _) =
+                    file_schema
+                        .column_with_name(name)
+                        .ok_or_else(|| IoError::MissingColumn {
+                            path: path.to_path_buf(),
+                            column: (*name).to_string(),
+                        })?;
+                indices.push(idx);
+            }
+            let mask = ProjectionMask::roots(builder.parquet_schema(), indices.iter().copied());
+            let projected = Arc::new(file_schema.project(&indices)?);
+            (builder.with_projection(mask), projected)
+        }
+    };
+    let reader = builder
+        .with_batch_size(batch_rows.max(1))
+        .build()
+        .map_err(|source| IoError::Parquet {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    for batch in reader {
+        let batch = batch.map_err(IoError::Arrow)?;
+        let table = Table::from_batches(schema.clone(), &[batch])?.with_origin(path);
+        f(&table)?;
+    }
+    Ok(())
+}
+
 fn open(path: &Path) -> Result<ParquetRecordBatchReaderBuilder<File>> {
     let file = File::open(path).map_err(|source| IoError::Read {
         path: path.to_path_buf(),
@@ -121,6 +170,34 @@ fn collect(
 mod tests {
     use super::*;
     use crate::write::write_parquet::write_parquet;
+
+    #[test]
+    fn batches_cover_the_file_in_order_with_the_projection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nodes.parquet");
+        let table = Table::from_columns(vec![
+            ("a".into(), Table::f64_array((0..10).map(f64::from))),
+            (
+                "b".into(),
+                Table::f64_array((0..10).map(|i| f64::from(i) * 2.0)),
+            ),
+        ])
+        .unwrap();
+        write_parquet(&table, &path).unwrap();
+
+        let mut seen = Vec::new();
+        for_each_parquet_batch(&path, Some(&["b"]), 4, |batch| {
+            assert_eq!(batch.column_names(), vec!["b"]);
+            assert!(batch.n_rows() <= 4);
+            seen.extend(batch.f64_column("b")?);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            seen,
+            (0..10).map(|i| f64::from(i) * 2.0).collect::<Vec<_>>()
+        );
+    }
 
     #[test]
     fn round_trips_a_table() {

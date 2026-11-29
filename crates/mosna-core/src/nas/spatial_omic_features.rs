@@ -2,13 +2,17 @@
 
 use std::path::{Path, PathBuf};
 
-use rayon::prelude::*;
-
-use mosna_io::read::get_opener::{read_table, Extension};
+use mosna_io::read::get_opener::{
+    read_table, read_table_columns, table_columns, table_rows, Extension,
+};
+use mosna_io::read::read_parquet::{
+    for_each_parquet_batch, read_parquet_column_names, read_parquet_rows,
+};
+use mosna_io::write::write_parquet::AtomicParquetWriter;
 use mosna_io::{SampleId, Table};
 
 use crate::error::{CoreError, Result};
-use crate::nas::make_features_nas::make_features_nas;
+use crate::nas::make_features_nas::{make_features_nas_into, nas_column_names};
 use crate::nas::onehot::one_hot;
 
 /// Everything the feature computation needs besides the sample to process.
@@ -46,8 +50,11 @@ impl SofOptions {
 pub struct VarAggreg {
     /// Names of the feature columns, e.g. `["cancer mean", "cancer std"]`.
     pub column_names: Vec<String>,
-    /// Row-major features, `n_rows * column_names.len()`.
-    pub values: Vec<f64>,
+    /// Row-major features, `n_rows * column_names.len()`, in single precision:
+    /// the one copy of the cohort table the analysis holds. Every consumer
+    /// reads single precision — both UMAP modes, the leiden graph — so double
+    /// would only double the largest allocation of the run.
+    pub values: Vec<f32>,
     pub n_rows: usize,
     /// Patient id of each row.
     pub patients: Vec<String>,
@@ -60,7 +67,7 @@ impl VarAggreg {
         self.column_names.len()
     }
 
-    pub fn row(&self, i: usize) -> &[f64] {
+    pub fn row(&self, i: usize) -> &[f32] {
         let w = self.n_columns();
         &self.values[i * w..(i + 1) * w]
     }
@@ -95,7 +102,7 @@ impl VarAggreg {
     /// table is a gigabyte, and the reduction reads it without needing to own
     /// it. A caller that does need an owned copy — the unreduced path, which
     /// hands this matrix straight to the clusterer — takes one itself.
-    pub fn clustering_matrix(&self) -> (&[f64], usize) {
+    pub fn clustering_matrix(&self) -> (&[f32], usize) {
         (&self.values, self.n_columns())
     }
 
@@ -121,10 +128,10 @@ impl VarAggreg {
         let mut pairs: Vec<(String, arrow_array_ref::ArrayRef)> = Vec::new();
         let width = self.n_columns();
         for (col, name) in self.column_names.iter().enumerate() {
-            let values: Vec<f64> = (0..self.n_rows)
+            let values: Vec<f32> = (0..self.n_rows)
                 .map(|row| self.values[row * width + col])
                 .collect();
-            pairs.push((name.clone(), Table::f64_array(values)));
+            pairs.push((name.clone(), Table::f32_array(values)));
         }
         pairs.push((
             patient_column.to_string(),
@@ -154,12 +161,9 @@ impl VarAggreg {
 
         let n_rows = table.n_rows();
         let width = column_names.len();
-        let mut values = vec![0.0; n_rows * width];
+        let mut values = vec![0.0f32; n_rows * width];
         for (col, name) in column_names.iter().enumerate() {
-            let column = table.f64_column(name)?;
-            for (row, value) in column.into_iter().enumerate() {
-                values[row * width + col] = value;
-            }
+            table.f32_column_into(name, |row, value| values[row * width + col] = value)?;
         }
 
         let patients = table.string_column(patient_column)?;
@@ -178,90 +182,256 @@ impl VarAggreg {
     }
 }
 
+impl VarAggreg {
+    /// Write the table as the `var_aggreg` cache, batches of
+    /// [`cache_batch_rows`] rows, so no second copy of it is ever built — the whole-table
+    /// [`Self::to_table`] would make one in Arrow's columnar layout.
+    pub fn write_parquet_cache(
+        &self,
+        path: &Path,
+        metadata: &[(String, String)],
+        patient_column: &str,
+        sample_column: Option<&str>,
+    ) -> Result<()> {
+        let width = self.n_columns();
+        let mut writer = AtomicParquetWriter::create(path, metadata)?;
+        let mut start = 0;
+        loop {
+            let end = (start + cache_batch_rows(width)).min(self.n_rows);
+            let mut pairs: Vec<(String, arrow_array_ref::ArrayRef)> = Vec::with_capacity(width + 2);
+            for (col, name) in self.column_names.iter().enumerate() {
+                let values = (start..end).map(|row| self.values[row * width + col]);
+                pairs.push((name.clone(), Table::f32_array(values)));
+            }
+            pairs.push((
+                patient_column.to_string(),
+                Table::string_array(self.patients[start..end].iter()),
+            ));
+            if let Some(sample_column) = sample_column {
+                pairs.push((
+                    sample_column.to_string(),
+                    Table::string_array(
+                        self.samples[start..end]
+                            .iter()
+                            .map(|s| s.clone().unwrap_or_default()),
+                    ),
+                ));
+            }
+            let batch = Table::from_columns(pairs).map_err(|e| CoreError::shape(e.to_string()))?;
+            writer.write(&batch)?;
+            start = end;
+            if start >= self.n_rows {
+                break;
+            }
+        }
+        writer.finish()?;
+        Ok(())
+    }
+
+    /// Read back a cache written by [`Self::write_parquet_cache`] — or by an
+    /// earlier version, in double precision — batch by batch into a table
+    /// sized from the footer, so the file is never held whole beside it.
+    pub fn read_parquet_cache(
+        path: &Path,
+        patient_column: &str,
+        sample_column: Option<&str>,
+    ) -> Result<Self> {
+        let column_names: Vec<String> = read_parquet_column_names(path)?
+            .into_iter()
+            .filter(|name| name != patient_column && Some(name.as_str()) != sample_column)
+            .collect();
+        let n_rows = read_parquet_rows(path)?;
+        let width = column_names.len();
+        let mut values = vec![0.0f32; n_rows * width];
+        let mut patients = Vec::with_capacity(n_rows);
+        let mut samples = Vec::with_capacity(n_rows);
+        let mut offset = 0usize;
+        for_each_parquet_batch(path, None, cache_batch_rows(width), |batch| {
+            let rows = batch.n_rows();
+            if offset + rows > n_rows {
+                return Err(mosna_io::IoError::invalid("more rows than the footer says"));
+            }
+            for (col, name) in column_names.iter().enumerate() {
+                batch.f32_column_into(name, |row, value| {
+                    values[(offset + row) * width + col] = value;
+                })?;
+            }
+            patients.extend(batch.string_column(patient_column)?);
+            match sample_column {
+                Some(name) => samples.extend(batch.opt_string_column(name)?),
+                None => samples.extend(std::iter::repeat_n(None, rows)),
+            }
+            offset += rows;
+            Ok(())
+        })?;
+        if offset != n_rows {
+            return Err(CoreError::shape(format!(
+                "{} holds {offset} rows, its footer says {n_rows}",
+                path.display()
+            )));
+        }
+        Ok(Self {
+            column_names,
+            values,
+            n_rows,
+            patients,
+            samples,
+        })
+    }
+}
+
+/// Rows per batch when the feature table is written to or read from its
+/// cache: about [`crate::nas::variable_features::BATCH_VALUES`] values, so a
+/// batch stays a few hundred megabytes however wide the table is.
+pub fn cache_batch_rows(width: usize) -> usize {
+    crate::nas::variable_features::batch_rows(width)
+}
+
 /// Compute the NAS features of one network.
 pub fn compute_spatial_omic_features_single_network(
     options: &SofOptions,
     sample: &SampleId,
 ) -> Result<VarAggreg> {
-    let ext = options.extension.as_str();
-    let nodes_path = options.net_dir.join(sample.nodes_file_name(
-        &options.patient_column,
-        options.sample_column(),
-        ext,
-    ));
-    let edges_path = options.net_dir.join(sample.edges_file_name(
-        &options.patient_column,
-        options.sample_column(),
-        ext,
-    ));
-
-    let nodes = read_table(&nodes_path, options.extension)?;
-    let edges = read_table(&edges_path, options.extension)?;
-    let pairs = edges.edges()?;
-    let n_obs = nodes.n_rows();
-
-    let compute = || -> Result<_> {
-        let x = build_feature_matrix(&nodes, options, &nodes_path)?;
-        Ok(make_features_nas(
-            &x,
-            n_obs,
-            &pairs,
-            options.order,
-            &options.use_attributes,
-            &options.stat_names,
-            &options.var_sep,
-        ))
-    };
-    let features = match &options.compute_clock {
-        Some(clock) => clock.measure_for(sample, compute)?,
-        None => compute()?,
-    };
-
+    let column_names = nas_column_names(
+        &options.use_attributes,
+        &options.stat_names,
+        &options.var_sep,
+    );
+    let n_obs = table_rows(nodes_path(options, sample), options.extension)?;
+    let mut values = vec![0.0f32; n_obs * column_names.len()];
+    compute_single_into(options, sample, n_obs, &mut values)?;
     Ok(VarAggreg {
-        column_names: features.column_names,
-        values: features.values,
-        n_rows: features.n_rows,
+        column_names,
+        values,
+        n_rows: n_obs,
         patients: vec![sample.patient.clone(); n_obs],
         samples: vec![sample.sample.clone(); n_obs],
     })
 }
 
-/// The `n_obs * n_var` attribute matrix fed to the aggregation.
-fn build_feature_matrix(nodes: &Table, options: &SofOptions, path: &Path) -> Result<Vec<f64>> {
-    if options.make_onehot {
-        let column = options.attributes_col.first().ok_or_else(|| {
+fn nodes_path(options: &SofOptions, sample: &SampleId) -> PathBuf {
+    options.net_dir.join(sample.nodes_file_name(
+        &options.patient_column,
+        options.sample_column(),
+        options.extension.as_str(),
+    ))
+}
+
+/// One sample's features, written into its rows of the cohort table.
+///
+/// Only the columns aggregated are read from the nodes file, and a numeric
+/// column already stored as doubles without nulls is aggregated from Arrow's
+/// own buffer: the sample's attributes exist once, not twice.
+fn compute_single_into(
+    options: &SofOptions,
+    sample: &SampleId,
+    n_obs: usize,
+    out: &mut [f32],
+) -> Result<()> {
+    let nodes_path = nodes_path(options, sample);
+    let edges_path = options.net_dir.join(sample.edges_file_name(
+        &options.patient_column,
+        options.sample_column(),
+        options.extension.as_str(),
+    ));
+
+    let wanted: Vec<String> = if options.make_onehot {
+        vec![options.attributes_col.first().cloned().ok_or_else(|| {
             CoreError::invalid(
                 "`attributes_col` has to be of length 1 to make dummy variables".to_string(),
             )
-        })?;
-        let labels = nodes.opt_string_column(column)?;
-        Ok(one_hot(&labels, &options.use_attributes))
+        })?]
     } else {
-        // Already-numeric attribute columns, selected in the fixed cohort order
-        // so every sample yields the same column meaning.
-        let n_var = options.use_attributes.len();
-        let n_obs = nodes.n_rows();
-        let mut x = vec![0.0f64; n_obs * n_var];
-        for (col, name) in options.use_attributes.iter().enumerate() {
-            if !nodes.has_column(name) {
-                // Python fills a missing attribute with zeros via
-                // `nodes[col] = 0`; the column stays present and inert.
-                continue;
-            }
-            let values = nodes.f64_column(name)?;
-            if values.len() != n_obs {
-                return Err(CoreError::shape(format!(
-                    "column `{name}` of {} has {} rows, expected {n_obs}",
-                    path.display(),
-                    values.len()
-                )));
-            }
-            for (row, value) in values.into_iter().enumerate() {
-                x[row * n_var + col] = value;
-            }
-        }
-        Ok(x)
+        // Python fills a missing attribute with zeros via `nodes[col] = 0`;
+        // the column stays present and inert, so it is not read.
+        let present: std::collections::HashSet<String> =
+            table_columns(&nodes_path, options.extension)?
+                .into_iter()
+                .collect();
+        options
+            .use_attributes
+            .iter()
+            .filter(|name| present.contains(*name))
+            .cloned()
+            .collect()
+    };
+    let wanted_refs: Vec<&str> = wanted.iter().map(String::as_str).collect();
+    let nodes = read_table_columns(&nodes_path, options.extension, &wanted_refs)?;
+    if nodes.n_rows() != n_obs {
+        return Err(CoreError::shape(format!(
+            "{} has {} rows, its footer said {n_obs}",
+            nodes_path.display(),
+            nodes.n_rows()
+        )));
     }
+    let edges = read_table(&edges_path, options.extension)?;
+    let pairs = edges.edges()?;
+    drop(edges);
+
+    let mut compute = move || -> Result<()> {
+        let owned: Vec<Vec<f64>>;
+        let zeros = vec![0.0f64; n_obs];
+        let columns: Vec<&[f64]> = if options.make_onehot {
+            let labels = nodes.opt_string_column(&wanted[0])?;
+            let n_var = options.use_attributes.len();
+            let rows = one_hot(&labels, &options.use_attributes);
+            owned = (0..n_var)
+                .map(|v| (0..n_obs).map(|i| rows[i * n_var + v]).collect())
+                .collect();
+            owned.iter().map(Vec::as_slice).collect()
+        } else {
+            let mut converted: Vec<(usize, Vec<f64>)> = Vec::new();
+            for (col, name) in options.use_attributes.iter().enumerate() {
+                if let Some(array) = nodes.column(name) {
+                    if borrowable(array).is_none() {
+                        let values = nodes.f64_column(name)?;
+                        if values.len() != n_obs {
+                            return Err(CoreError::shape(format!(
+                                "column `{name}` of {} has {} rows, expected {n_obs}",
+                                nodes_path.display(),
+                                values.len()
+                            )));
+                        }
+                        converted.push((col, values));
+                    }
+                }
+            }
+            owned = converted.into_iter().map(|(_, v)| v).collect();
+            let mut next_owned = owned.iter();
+            options
+                .use_attributes
+                .iter()
+                .map(|name| match nodes.column(name) {
+                    Some(array) => match borrowable(array) {
+                        Some(slice) => slice,
+                        None => next_owned.next().expect("converted above").as_slice(),
+                    },
+                    None => zeros.as_slice(),
+                })
+                .collect()
+        };
+        make_features_nas_into(
+            &columns,
+            n_obs,
+            &pairs,
+            options.order,
+            options.stat_names.len() > 1,
+            out,
+        );
+        Ok(())
+    };
+    match &options.compute_clock {
+        Some(clock) => clock.measure_for(sample, compute),
+        None => compute(),
+    }
+}
+
+/// A column's values as they sit in Arrow's buffer, when they are doubles
+/// with no nulls; anything else has to be converted.
+fn borrowable(array: &arrow_array_ref::ArrayRef) -> Option<&[f64]> {
+    use arrow_array::Array;
+    let doubles = array.as_any().downcast_ref::<arrow_array::Float64Array>()?;
+    (doubles.null_count() == 0).then(|| doubles.values().as_ref())
 }
 
 /// Compute the NAS features of every network and stack them.
@@ -282,39 +452,35 @@ pub fn compute_spatial_omic_features_all_networks(
         )));
     }
 
-    let done = std::sync::atomic::AtomicUsize::new(0);
-    let total = data_index.len();
-
-    let per_sample: Vec<VarAggreg> = data_index
-        .par_iter()
-        .map(|sample| {
-            let result = compute_spatial_omic_features_single_network(options, sample);
-            let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-            progress(n, total);
-            result
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let column_names = per_sample[0].column_names.clone();
-    for (sample, aggreg) in data_index.iter().zip(&per_sample) {
-        if aggreg.column_names != column_names {
-            return Err(CoreError::shape(format!(
-                "sample {} produced {} feature columns, expected {}",
-                sample.patient,
-                aggreg.column_names.len(),
-                column_names.len()
-            )));
-        }
-    }
-
-    let n_rows = per_sample.iter().map(|a| a.n_rows).sum();
-    let mut values = Vec::with_capacity(n_rows * column_names.len());
+    // Sized from the footers before anything is computed: the cohort table is
+    // allocated once, and each sample writes its own rows of it.
+    let column_names = nas_column_names(
+        &options.use_attributes,
+        &options.stat_names,
+        &options.var_sep,
+    );
+    let width = column_names.len();
+    let rows: Vec<usize> = data_index
+        .iter()
+        .map(|sample| table_rows(nodes_path(options, sample), options.extension))
+        .collect::<mosna_io::Result<_>>()?;
+    let n_rows: usize = rows.iter().sum();
+    let mut values = vec![0.0f32; n_rows * width];
     let mut patients = Vec::with_capacity(n_rows);
     let mut samples = Vec::with_capacity(n_rows);
-    for aggreg in per_sample {
-        values.extend(aggreg.values);
-        patients.extend(aggreg.patients);
-        samples.extend(aggreg.samples);
+
+    // One sample at a time, every core on its rows: only one sample's
+    // attributes are ever in memory, where one per core used to be — the
+    // difference between a sample's gene columns and sixteen of them.
+    let total = data_index.len();
+    let mut rest = values.as_mut_slice();
+    for (done, (sample, &n_obs)) in data_index.iter().zip(&rows).enumerate() {
+        let (mine, tail) = std::mem::take(&mut rest).split_at_mut(n_obs * width);
+        rest = tail;
+        compute_single_into(options, sample, n_obs, mine)?;
+        patients.extend(std::iter::repeat_n(sample.patient.clone(), n_obs));
+        samples.extend(std::iter::repeat_n(sample.sample.clone(), n_obs));
+        progress(done + 1, total);
     }
 
     Ok(VarAggreg {

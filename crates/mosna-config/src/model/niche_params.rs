@@ -54,6 +54,30 @@ pub const IMPLEMENTED_UMAP_MODES: &[&str] = &["umap-learn", "seurat"];
 /// not say — the `dims = 1:30` of Seurat's own vignettes.
 pub const DEFAULT_N_PCS: usize = 30;
 
+/// The reduction's `CPU`: a number of threads, or `max`.
+///
+/// A number runs every parallel stage on that many threads, and keeps the
+/// Seurat mode's gradient descent on one, as uwot does by default. `max` takes
+/// every core *and* runs that descent in parallel too, as uwot does with
+/// `n_sgd_threads > 1`: faster, but no longer the same embedding from one run
+/// to the next. umap-learn's descent is parallel and reproducible either way,
+/// so `max` is just every core there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cpu {
+    Count(usize),
+    Max,
+}
+
+impl Cpu {
+    /// An integer of at least 1, or `max` in any case; anything else is none.
+    pub fn from_value(value: &Value) -> Option<Self> {
+        match value {
+            Value::String(text) if text.trim().eq_ignore_ascii_case("max") => Some(Cpu::Max),
+            other => other.as_i64().map(|n| Cpu::Count(n.max(1) as usize)),
+        }
+    }
+}
+
 /// Which implementation of UMAP the reduction reproduces (`umap_mode`).
 ///
 /// Read only when `reducer_type` is `umap`. It replaces the former `init` key:
@@ -235,6 +259,18 @@ pub struct NicheParams {
     pub umap_mode: UmapMode,
     /// Principal components the Seurat mode reduces.
     pub n_pcs: usize,
+    /// Threads the reduction may use, from the sub-section's `CPU`. `None`
+    /// when the key is absent: [`NicheAnalysisConfig`] then falls back on the
+    /// section's own `CPU`, and failing that the reduction uses every core
+    /// with the Seurat descent on one thread. See [`Cpu`].
+    ///
+    /// [`NicheAnalysisConfig`]: crate::model::niche::NicheAnalysisConfig
+    pub cpu: Option<Cpu>,
+    /// How many of the aggregated columns Seurat's `FindVariableFeatures`
+    /// (`vst`) keeps before the NAS statistics are taken; `None` keeps them
+    /// all. Ignored for a single categorical column, which is one-hot encoded
+    /// into phenotypes rather than selected from.
+    pub n_variable_features: Option<usize>,
     pub dim_clust: usize,
     pub k_cluster: usize,
     pub n_clusters: usize,
@@ -260,6 +296,12 @@ impl NicheParams {
             min_dist: get_float_or(section, "min_dist", 0.0),
             umap_mode: UmapMode::parse(&get_str_or(section, "umap_mode", "umap-learn")),
             n_pcs: get_int_or(section, "n_pcs", DEFAULT_N_PCS as i64).max(1) as usize,
+            cpu: section.get("CPU").and_then(Cpu::from_value),
+            n_variable_features: section
+                .get("n_variable_features")
+                .and_then(Value::as_i64)
+                .filter(|&n| n >= 1)
+                .map(|n| n as usize),
             dim_clust: get_int_or(section, "dim_clust", 2).max(1) as usize,
             k_cluster: get_int_or(section, "k_cluster", 8).max(1) as usize,
             n_clusters: get_int_or(section, "n_clusters", 15).max(1) as usize,
@@ -466,6 +508,15 @@ impl NicheParams {
                 settings["umap_mode"] = serde_json::json!(self.umap_mode.as_str());
                 if self.umap_mode == UmapMode::Seurat {
                     settings["n_pcs"] = serde_json::json!(self.n_pcs);
+                    // The PCA is `irlba`'s truncated SVD; the runs made while
+                    // it was an exact one are not these.
+                    settings["pca"] = serde_json::json!("irlba");
+                    // `CPU: max` makes the descent parallel and so computes a
+                    // different embedding, which must not be taken for the
+                    // sequential one. Any number of threads leaves it as it is.
+                    if self.cpu == Some(Cpu::Max) {
+                        settings["sgd"] = serde_json::json!("parallel");
+                    }
                 }
                 settings
             }
@@ -522,12 +573,19 @@ impl NicheParams {
     /// The phenotype vocabulary enters as a count: a one-hot encoding has one
     /// column per phenotype, so a cohort that gained one aggregates into a
     /// different table under settings that are otherwise identical.
+    /// The number of variable columns kept, when the selection applies to
+    /// `columns`: several numeric columns, more of them than are kept.
+    pub fn variable_features_for(&self, columns: &[String]) -> Option<usize> {
+        self.n_variable_features
+            .filter(|&k| columns.len() > 1 && k < columns.len())
+    }
+
     pub fn features_parameters(
         &self,
         columns: &[String],
         n_phenotypes: usize,
     ) -> serde_json::Value {
-        serde_json::json!({
+        let mut parameters = serde_json::json!({
             // The count, not the names: `stat_names` only labels the columns,
             // so renaming a statistic is not a different aggregation, while
             // dropping one is.
@@ -535,7 +593,13 @@ impl NicheParams {
             "column_to_aggregate": columns,
             "order": self.order,
             "n_phenotypes": n_phenotypes,
-        })
+        });
+        // Only when it selects something: a configuration that keeps every
+        // column computes what it always did, and must find it again.
+        if let Some(k) = self.variable_features_for(columns) {
+            parameters["variable_features"] = serde_json::json!({ "method": "vst", "n": k });
+        }
+        parameters
     }
 
     /// Sub-directory holding the clustering artefacts, relative to the reducer
@@ -654,6 +718,26 @@ pub fn split_stat_list(section: &Value, key: &str, default: &[&str]) -> Vec<Stri
 
 #[cfg(test)]
 mod tests {
+
+    /// `CPU: max` changes Seurat's embedding, so it enters the fingerprint;
+    /// a number, or umap-learn, does not.
+    #[test]
+    fn only_a_parallel_seurat_descent_is_recorded() {
+        let of = |yaml: &str| {
+            NicheParams::from_value(&serde_yaml::from_str(yaml).unwrap()).reduction_parameters(None)
+        };
+        assert_eq!(of("umap_mode: seurat\nCPU: max\n")["sgd"], "parallel");
+        assert!(of("umap_mode: seurat\nCPU: 4\n").get("sgd").is_none());
+        assert!(of("umap_mode: umap-learn\nCPU: max\n").get("sgd").is_none());
+        assert_eq!(of("umap_mode: seurat\n")["pca"], "irlba");
+        assert!(of("umap_mode: umap-learn\n").get("pca").is_none());
+        assert_eq!(
+            of("umap_mode: seurat\nCPU: 4\n"),
+            of("umap_mode: seurat\n"),
+            "a thread count must not make a new run"
+        );
+    }
+
     use super::*;
 
     fn params(yaml: &str) -> NicheParams {

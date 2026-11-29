@@ -8,13 +8,15 @@
 //!    10`, as `FastDenseRowScale` does. A feature with no variance becomes 0.
 //! 2. **`RunPCA`** — with `approx = TRUE`, a truncated SVD of the scaled
 //!    matrix (`irlba`, no further centring) for `npcs = min(50, n_features -
-//!    1)` components; the cell embeddings are `U D`, the scores.
+//!    1)` components; the cell embeddings are `U D`, the scores. Ported in
+//!    [`crate::linalg::irlba`], from matrix-vector products alone, so neither
+//!    the scaled matrix nor a `p x p` one is ever stored.
 //! 3. **`RunUMAP(dims = 1:n_pcs)`** — `uwot::umap` on those scores, with
 //!    whatever `n_neighbors`, `metric` and `min_dist` the configuration gives
 //!    (Seurat's own defaults being 30, `cosine` and 0.3):
 //!    * neighbours: `FNN` (exact) below 4096 cells for the Euclidean metric,
 //!      Annoy otherwise — 50 trees, `search_k = 2 * n_neighbors * 50`; see
-//!      [`crate::reduction::umap::annoy`];
+//!      [`RAnnoy`](crate::reduction::umap::rannoy::RAnnoy), the Rust port;
 //!    * the fuzzy graph: uwot's `smooth_knn` — `rho` interpolated by
 //!      `local_connectivity`, `sigma` by bisection to `log2(k)` over the
 //!      neighbours other than the first, the best `sigma` kept when the
@@ -35,19 +37,23 @@
 //! # Where this departs from Seurat
 //!
 //! The random streams, which are R's and Annoy's there and this crate's seeded
-//! ones here; and the SVD, which is solved exactly rather than by `irlba` —
-//! the same components up to the sign `irlba` happens to return.
+//! ones here — `irlba`'s start vector among them, so the components agree to
+//! its tolerance (`1e-5`), not to the bit; and their signs, which `irlba`
+//! leaves to that start vector and which are fixed here, the largest loading
+//! of each component positive.
 
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Distribution, Normal};
 use rayon::prelude::*;
+use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
 
 use crate::linalg::eigen::symmetric_eigen;
-use crate::reduction::umap::annoy::Annoy;
+use crate::linalg::irlba::{irlba, Operator};
 use crate::reduction::umap::find_ab_params::find_ab_params;
 use crate::reduction::umap::metric::Metric;
 use crate::reduction::umap::optimize_layout::negative_sample;
+use crate::reduction::umap::rannoy::RAnnoy;
 use crate::reduction::umap::spectral_layout::{count_components, normalized_laplacian_layout};
 use crate::reduction::umap::{Scalar, UmapParams};
 
@@ -56,6 +62,10 @@ pub const MAX_PCS: usize = 50;
 
 /// `ScaleData`'s `scale.max`.
 const SCALE_MAX: f64 = 10.0;
+
+/// Rows per partial sum, so that every sum over the cells is taken in the
+/// same order on any number of threads.
+const GRAM_BLOCK_ROWS: usize = 4096;
 
 /// uwot's `n_trees`.
 const N_TREES: usize = 50;
@@ -71,62 +81,163 @@ const MIN_K_DIST_SCALE: f64 = 1e-3;
 /// The principal components `RunUMAP(dims = 1:n_pcs)` would be handed, row
 /// major `n_rows x dims`, and `dims`.
 ///
-/// `n_pcs` is clamped to what `RunPCA` computes: `min(50, n_features - 1)`,
+/// `RunPCA(approx = TRUE)`: the `npcs = min(50, n_features - 1)` leading
+/// singular triplets of the scaled matrix by `irlba` — here
+/// [`crate::linalg::irlba`] — all of them computed, as Seurat does, the first
+/// `n_pcs` kept. The cell embeddings are `U D`. `n_pcs` is clamped to `npcs`,
 /// and never more than the cells allow.
+///
+/// Neither the scaled matrix nor any `p x p` one is formed: the solver only
+/// multiplies by the scaled matrix, whose entries are recomputed from `data`
+/// each time. The memory is that of `data` and of a few dozen vectors, which
+/// is what lets a transcriptome-wide NAS table through.
 pub fn seurat_pca(
     data: &[Scalar],
     n_rows: usize,
     n_features: usize,
     n_pcs: usize,
+    seed: u64,
 ) -> (Vec<f64>, usize) {
-    let scaled = scale_data(data, n_rows, n_features);
+    let scaled = ScaledData::new(data, n_rows, n_features);
+    // `CheckFeatures` drops the features without variance before `RunPCA`
+    // caps `npcs` at `nrow - 1`: only the varying ones count. Their columns
+    // are zero here, which leaves the SVD as it is.
+    let varying = scaled.inv_sigma.iter().filter(|&&inv| inv > 0.0).count();
     let npcs = MAX_PCS
-        .min(n_features.saturating_sub(1))
+        .min(varying.saturating_sub(1))
         .min(n_rows.saturating_sub(1))
         .max(1)
         .min(n_features);
     let dims = n_pcs.clamp(1, npcs);
-    (
-        principal_scores(&scaled, n_rows, n_features, dims, false),
-        dims,
-    )
-}
+    let svd = irlba(&scaled, npcs, seed ^ 0x3c6e_f372_fe94_f82b);
 
-/// `ScaleData`: centre, scale by the sample standard deviation, clip at 10
-/// from above; a constant feature is 0 throughout.
-fn scale_data(data: &[Scalar], n_rows: usize, n_features: usize) -> Vec<f64> {
-    let mut sum = vec![0.0f64; n_features];
-    let mut sum_sq = vec![0.0f64; n_features];
-    for row in data.chunks_exact(n_features) {
-        for (f, &v) in row.iter().enumerate() {
-            let v = v as f64;
-            sum[f] += v;
-            sum_sq[f] += v * v;
-        }
-    }
-    let n = n_rows as f64;
-    let mean: Vec<f64> = sum.iter().map(|s| s / n).collect();
-    let inv_sigma: Vec<Option<f64>> = (0..n_features)
-        .map(|f| {
-            let numerator = sum_sq[f] - sum[f] * sum[f] / n;
-            let sigma = (numerator / (n - 1.0)).sqrt();
-            (sigma > 0.0 && sigma.is_finite()).then(|| 1.0 / sigma)
-        })
-        .collect();
-
-    let mut scaled = vec![0.0f64; n_rows * n_features];
-    scaled
-        .par_chunks_mut(n_features)
-        .zip(data.par_chunks(n_features))
-        .for_each(|(out, row)| {
-            for f in 0..n_features {
-                out[f] = match inv_sigma[f] {
-                    Some(inv) => ((row[f] as f64 - mean[f]) * inv).min(SCALE_MAX),
-                    None => 0.0,
-                };
+    let mut scores = vec![0.0f64; n_rows * dims];
+    scores
+        .par_chunks_mut(dims)
+        .enumerate()
+        .for_each(|(i, out)| {
+            for (c, slot) in out.iter_mut().enumerate() {
+                *slot = svd.u[c][i] * svd.d[c];
             }
         });
-    scaled
+    (scores, dims)
+}
+
+/// `ScaleData` as an operator: each feature centred on its mean, divided by
+/// its standard deviation (`n - 1`), clipped at `scale.max = 10` from above —
+/// `FastRowScale` (Seurat's `data_manipulation.cpp`), in double precision and
+/// with its one-pass variance. A feature with no variance is 0 throughout.
+struct ScaledData<'a> {
+    data: &'a [Scalar],
+    n_rows: usize,
+    n_features: usize,
+    mean: Vec<f64>,
+    /// `1 / sd`, or 0 for a constant feature.
+    inv_sigma: Vec<f64>,
+}
+
+impl<'a> ScaledData<'a> {
+    fn new(data: &'a [Scalar], n_rows: usize, n_features: usize) -> Self {
+        // `FastRowScale`'s one pass: the sum and the sum of squares, the
+        // variance as `(sum_sq - sum^2 / n) / (n - 1)`.
+        let sums = column_sums(data, n_features, |v, _| v);
+        let squares = column_sums(data, n_features, |v, _| v * v);
+        let n = n_rows as f64;
+        let mean: Vec<f64> = sums.iter().map(|s| s / n).collect();
+        let inv_sigma = sums
+            .iter()
+            .zip(&squares)
+            .map(|(s, ss)| {
+                let sigma = ((ss - s * s / n) / (n - 1.0)).sqrt();
+                if sigma > 0.0 && sigma.is_finite() {
+                    1.0 / sigma
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        Self {
+            data,
+            n_rows,
+            n_features,
+            mean,
+            inv_sigma,
+        }
+    }
+
+    #[inline]
+    fn entry(&self, value: Scalar, f: usize) -> f64 {
+        ((value as f64 - self.mean[f]) * self.inv_sigma[f]).min(SCALE_MAX)
+    }
+}
+
+/// `sum_i g(x_if, f)` for every feature, block by block in a fixed order.
+fn column_sums(data: &[Scalar], p: usize, g: impl Fn(f64, usize) -> f64 + Sync) -> Vec<f64> {
+    let partials: Vec<Vec<f64>> = data
+        .par_chunks(GRAM_BLOCK_ROWS * p)
+        .map(|block| {
+            let mut acc = vec![0.0f64; p];
+            for row in block.chunks_exact(p) {
+                for (f, &v) in row.iter().enumerate() {
+                    acc[f] += g(v as f64, f);
+                }
+            }
+            acc
+        })
+        .collect();
+    let mut total = vec![0.0f64; p];
+    for partial in &partials {
+        total.iter_mut().zip(partial).for_each(|(t, v)| *t += v);
+    }
+    total
+}
+
+impl Operator for ScaledData<'_> {
+    fn rows(&self) -> usize {
+        self.n_rows
+    }
+
+    fn cols(&self) -> usize {
+        self.n_features
+    }
+
+    fn apply(&self, x: &[f64]) -> Vec<f64> {
+        self.data
+            .par_chunks(self.n_features)
+            .map(|row| {
+                row.iter()
+                    .enumerate()
+                    .map(|(f, &v)| self.entry(v, f) * x[f])
+                    .sum()
+            })
+            .collect()
+    }
+
+    fn apply_t(&self, y: &[f64]) -> Vec<f64> {
+        let p = self.n_features;
+        let partials: Vec<Vec<f64>> = self
+            .data
+            .par_chunks(GRAM_BLOCK_ROWS * p)
+            .zip(y.par_chunks(GRAM_BLOCK_ROWS))
+            .map(|(block, weights)| {
+                let mut acc = vec![0.0f64; p];
+                for (row, &w) in block.chunks_exact(p).zip(weights) {
+                    if w == 0.0 {
+                        continue;
+                    }
+                    for (f, &v) in row.iter().enumerate() {
+                        acc[f] += self.entry(v, f) * w;
+                    }
+                }
+                acc
+            })
+            .collect();
+        let mut total = vec![0.0f64; p];
+        for partial in &partials {
+            total.iter_mut().zip(partial).for_each(|(t, v)| *t += v);
+        }
+        total
+    }
 }
 
 /// The scores on the `dims` leading principal axes of `x`, row-major.
@@ -151,11 +262,16 @@ fn principal_scores(x: &[f64], n: usize, p: usize, dims: usize, center: bool) ->
         vec![0.0; p]
     };
 
-    let gram = x
-        .par_chunks(p)
-        .fold(
-            || vec![0.0f64; p * p],
-            |mut acc, row| {
+    // Partial sums over blocks of a fixed number of rows, added up in block
+    // order: the same additions in the same order on any number of threads,
+    // so the components — and everything built on them — do not depend on
+    // the `CPU` the reduction is given. A rayon `fold` / `reduce` would split
+    // the rows wherever its scheduler chose.
+    let partials: Vec<Vec<f64>> = x
+        .par_chunks(GRAM_BLOCK_ROWS * p)
+        .map(|block| {
+            let mut acc = vec![0.0f64; p * p];
+            for row in block.chunks_exact(p) {
                 for i in 0..p {
                     let di = row[i] - mean[i];
                     if di == 0.0 {
@@ -165,17 +281,14 @@ fn principal_scores(x: &[f64], n: usize, p: usize, dims: usize, center: bool) ->
                         acc[i * p + j] += di * (row[j] - mean[j]);
                     }
                 }
-                acc
-            },
-        )
-        .reduce(
-            || vec![0.0f64; p * p],
-            |mut a, b| {
-                a.iter_mut().zip(&b).for_each(|(x, y)| *x += y);
-                a
-            },
-        );
-    let mut gram = gram;
+            }
+            acc
+        })
+        .collect();
+    let mut gram = vec![0.0f64; p * p];
+    for partial in &partials {
+        gram.iter_mut().zip(partial).for_each(|(g, v)| *g += v);
+    }
     for i in 0..p {
         for j in 0..i {
             gram[i * p + j] = gram[j * p + i];
@@ -229,7 +342,7 @@ pub fn umap_seurat(
     params: &UmapParams,
 ) -> Vec<Scalar> {
     let dim = params.n_components;
-    let (pcs, dims) = seurat_pca(data, n_rows, n_features, params.n_pcs);
+    let (pcs, dims) = seurat_pca(data, n_rows, n_features, params.n_pcs, params.seed);
 
     // uwot refuses more neighbours than cells; the list counts the cell itself.
     let k = params.n_neighbors.max(2).min(n_rows);
@@ -238,7 +351,7 @@ pub fn umap_seurat(
     } else {
         // RcppAnnoy stores single precision.
         let narrowed: Vec<Scalar> = pcs.iter().map(|&v| v as Scalar).collect();
-        let index = Annoy::build(&narrowed, n_rows, dims, params.metric, N_TREES, params.seed);
+        let index = RAnnoy::build(&narrowed, n_rows, dims, params.metric, N_TREES, params.seed);
         let search_k = 2 * params.n_neighbors.max(2) * N_TREES;
         (0..n_rows)
             .into_par_iter()
@@ -269,6 +382,7 @@ pub fn umap_seurat(
         params.negative_sample_rate,
         params.repulsion_strength as f32,
         params.seed,
+        params.parallel_sgd,
     );
 
     // `scale(embedding, center = TRUE, scale = FALSE)`.
@@ -524,9 +638,18 @@ fn initial_layout(
     }
 }
 
-/// uwot's `optimize_layout_umap` with `n_sgd_threads = 0`, `batch = FALSE`,
-/// `move_other = TRUE`: one pass over the directed edges per epoch, in the
-/// column order of the sparse graph, updating the layout in place.
+/// uwot's `optimize_layout_umap` with `batch = FALSE`, `move_other = TRUE`:
+/// one pass over the directed edges per epoch, in the column order of the
+/// sparse graph, updating the layout in place.
+///
+/// With `parallel` false this is `n_sgd_threads = 0`, one thread, Seurat's
+/// default. With it true it is `n_sgd_threads > 1`: the edges are cut into one
+/// contiguous range per thread of the pool and the ranges run at once on the
+/// shared layout, unsynchronised — the "Hogwild" scheme uwot uses, where a
+/// thread may read a coordinate another is moving. Each coordinate is an
+/// atomic word, so a read sees a whole value, never a torn one; which value
+/// it sees depends on the scheduling, hence an embedding that changes from run
+/// to run. On a single thread the two give the same layout.
 #[allow(clippy::too_many_arguments)]
 fn sgd(
     embedding: &mut [Scalar],
@@ -540,6 +663,7 @@ fn sgd(
     negative_sample_rate: usize,
     gamma: f32,
     seed: u64,
+    parallel: bool,
 ) {
     if graph.is_empty() || n_epochs == 0 {
         return;
@@ -571,62 +695,158 @@ fn sgd(
     let mut next_sample = epochs_per_sample.clone();
     let mut next_negative = epochs_per_negative.clone();
 
-    let a_b_m2 = -2.0 * a * b;
-    let gamma_b_2 = 2.0 * gamma * b;
+    let kernel = Kernel {
+        dim,
+        n_rows,
+        a,
+        a_b_m2: -2.0 * a * b,
+        b,
+        gamma_b_2: 2.0 * gamma * b,
+        seed,
+    };
+
+    // The layout as atomic words: plain loads and stores on every platform
+    // that matters, and the only sound way to let threads share it unlocked.
+    let layout: Vec<AtomicU32> = embedding
+        .iter()
+        .map(|v| AtomicU32::new(v.to_bits()))
+        .collect();
+    let chunk = if parallel {
+        edges
+            .len()
+            .div_ceil(rayon::current_num_threads().max(1))
+            .max(1)
+    } else {
+        edges.len()
+    };
+
     let mut alpha = initial_alpha;
-    let mut disp = vec![0.0f32; dim];
-
     for epoch in 0..n_epochs {
-        let now = epoch as f32;
-        for (e, &(head, tail, _)) in edges.iter().enumerate() {
-            if next_sample[e] > now {
-                continue;
-            }
-            let dj = head as usize * dim;
-            let dk = tail as usize * dim;
-
-            // Attraction, both ends moving.
-            let d2 = d2diff(embedding, dj, dk, dim, &mut disp);
-            let pd2b = d2.powf(b);
-            let coeff = (a_b_m2 * pd2b) / (d2 * (a * pd2b + 1.0));
-            for d in 0..dim {
-                let step = alpha * (coeff * disp[d]).clamp(-4.0, 4.0);
-                embedding[dj + d] += step;
-                embedding[dk + d] -= step;
-            }
-
-            // Repulsion of the head alone.
-            let n_negative = ((now - next_negative[e]) / epochs_per_negative[e]) as usize;
-            for draw in 0..n_negative {
-                let other = negative_sample(seed, epoch, e, draw, n_rows) * dim;
-                if other == dj {
-                    continue;
-                }
-                let d2 = d2diff(embedding, dj, other, dim, &mut disp);
-                let coeff = gamma_b_2 / ((0.001 + d2) * (a * d2.powf(b) + 1.0));
-                for d in 0..dim {
-                    embedding[dj + d] += alpha * (coeff * disp[d]).clamp(-4.0, 4.0);
-                }
-            }
-
-            next_sample[e] += epochs_per_sample[e];
-            next_negative[e] += n_negative as f32 * epochs_per_negative[e];
+        let pass = |(c, ((range, next_s), next_n)): EdgeRange<'_>| {
+            kernel.pass(
+                &layout,
+                range,
+                c * chunk,
+                next_s,
+                next_n,
+                &epochs_per_sample,
+                &epochs_per_negative,
+                epoch,
+                alpha,
+            );
+        };
+        if parallel {
+            edges
+                .par_chunks(chunk)
+                .zip(next_sample.par_chunks_mut(chunk))
+                .zip(next_negative.par_chunks_mut(chunk))
+                .enumerate()
+                .for_each(pass);
+        } else {
+            edges
+                .chunks(chunk)
+                .zip(next_sample.chunks_mut(chunk))
+                .zip(next_negative.chunks_mut(chunk))
+                .enumerate()
+                .for_each(pass);
         }
         // `linear_decay(initial_alpha, epoch, n_epochs)`.
         alpha = (initial_alpha as f64 * (1.0 - (epoch as f32 / n_epochs as f32) as f64)) as f32;
     }
+
+    for (out, word) in embedding.iter_mut().zip(&layout) {
+        *out = f32::from_bits(word.load(AtomicOrdering::Relaxed));
+    }
 }
 
-/// Squared distance, floored at `FLT_EPSILON`, with the displacement kept.
-#[inline]
-fn d2diff(x: &[Scalar], i: usize, j: usize, dim: usize, disp: &mut [f32]) -> f32 {
-    let mut d2 = 0.0f32;
-    for d in 0..dim {
-        let diff = x[i + d] - x[j + d];
-        disp[d] = diff;
-        d2 += diff * diff;
+/// One thread's share of an epoch: its index, its edges and their schedules.
+type EdgeRange<'a> = (
+    usize,
+    ((&'a [(u32, u32, f64)], &'a mut [f32]), &'a mut [f32]),
+);
+
+/// The constants of one descent.
+struct Kernel {
+    dim: usize,
+    n_rows: usize,
+    a: f32,
+    a_b_m2: f32,
+    b: f32,
+    gamma_b_2: f32,
+    seed: u64,
+}
+
+impl Kernel {
+    /// One epoch over the edges `range`, the first of which is edge `first`.
+    #[allow(clippy::too_many_arguments)]
+    fn pass(
+        &self,
+        layout: &[AtomicU32],
+        range: &[(u32, u32, f64)],
+        first: usize,
+        next_sample: &mut [f32],
+        next_negative: &mut [f32],
+        epochs_per_sample: &[f32],
+        epochs_per_negative: &[f32],
+        epoch: usize,
+        alpha: f32,
+    ) {
+        let dim = self.dim;
+        let now = epoch as f32;
+        let load = |at: usize| f32::from_bits(layout[at].load(AtomicOrdering::Relaxed));
+        let store = |at: usize, v: f32| layout[at].store(v.to_bits(), AtomicOrdering::Relaxed);
+        let mut head = vec![0.0f32; dim];
+        let mut disp = vec![0.0f32; dim];
+
+        for (offset, &(h, t, _)) in range.iter().enumerate() {
+            if next_sample[offset] > now {
+                continue;
+            }
+            let e = first + offset;
+            let dj = h as usize * dim;
+            let dk = t as usize * dim;
+
+            // Attraction, both ends moving.
+            let mut d2 = 0.0f32;
+            for d in 0..dim {
+                head[d] = load(dj + d);
+                disp[d] = head[d] - load(dk + d);
+                d2 += disp[d] * disp[d];
+            }
+            let d2 = d2.max(f32::EPSILON);
+            let pd2b = d2.powf(self.b);
+            let coeff = (self.a_b_m2 * pd2b) / (d2 * (self.a * pd2b + 1.0));
+            for d in 0..dim {
+                let step = alpha * (coeff * disp[d]).clamp(-4.0, 4.0);
+                head[d] += step;
+                store(dj + d, head[d]);
+                store(dk + d, load(dk + d) - step);
+            }
+
+            // Repulsion of the head alone.
+            let n_negative = ((now - next_negative[offset]) / epochs_per_negative[e]) as usize;
+            for draw in 0..n_negative {
+                let other = negative_sample(self.seed, epoch, e, draw, self.n_rows) * dim;
+                if other == dj {
+                    continue;
+                }
+                let mut d2 = 0.0f32;
+                for d in 0..dim {
+                    head[d] = load(dj + d);
+                    disp[d] = head[d] - load(other + d);
+                    d2 += disp[d] * disp[d];
+                }
+                let d2 = d2.max(f32::EPSILON);
+                let coeff = self.gamma_b_2 / ((0.001 + d2) * (self.a * d2.powf(self.b) + 1.0));
+                for d in 0..dim {
+                    store(dj + d, head[d] + alpha * (coeff * disp[d]).clamp(-4.0, 4.0));
+                }
+            }
+
+            next_sample[offset] += epochs_per_sample[e];
+            next_negative[offset] += n_negative as f32 * epochs_per_negative[e];
+        }
     }
-    d2.max(f32::EPSILON)
 }
 
 #[cfg(test)]
@@ -642,20 +862,78 @@ mod tests {
         for i in 0..n {
             data[i * 2 + 1] = 3.0; // constant feature
         }
-        let scaled = scale_data(&data, n, 2);
-        assert_eq!(scaled[0], 10.0);
-        assert!(scaled[2] < 0.0 && scaled[2] > -1.0);
-        assert!((0..n).all(|i| scaled[i * 2 + 1] == 0.0));
+        let scaled = ScaledData::new(&data, n, 2);
+        assert_eq!(scaled.entry(data[0], 0), 10.0);
+        let rest = scaled.entry(data[2], 0);
+        assert!(rest < 0.0 && rest > -1.0);
+        assert!((0..n).all(|i| scaled.entry(data[i * 2 + 1], 1) == 0.0));
+    }
+
+    /// The truncated SVD gives the PCA the Gram matrix gives, to `irlba`'s
+    /// tolerance — on a table wide enough to need it.
+    #[test]
+    fn the_truncated_pca_matches_the_exact_one() {
+        let (n, p) = (800, 120);
+        let data: Vec<Scalar> = (0..n * p)
+            .map(|idx| {
+                let (i, j) = ((idx / p) as Scalar, (idx % p) as Scalar);
+                3.0 * (i * 0.013 + j * 0.07).sin()
+                    + 2.0 * (i * 0.031).cos() * (j * 0.11).sin()
+                    + ((i * 7.0 + j * 3.0) * 0.017).sin()
+                    + 0.05 * ((idx * 2_654_435_761) % 1000) as Scalar / 1000.0
+            })
+            .collect();
+        let (truncated, dims) = seurat_pca(&data, n, p, 10, 42);
+        assert_eq!(dims, 10);
+
+        // The scaled matrix written out, then its exact leading scores.
+        let op = ScaledData::new(&data, n, p);
+        let dense: Vec<f64> = data
+            .chunks_exact(p)
+            .flat_map(|row| {
+                row.iter()
+                    .enumerate()
+                    .map(|(f, &v)| op.entry(v, f))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let exact = principal_scores(&dense, n, p, dims, false);
+        let scale = (0..n).map(|i| exact[i * dims].abs()).fold(0.0, f64::max);
+        for c in 0..4 {
+            let err = (0..n)
+                .map(|i| (truncated[i * dims + c] - exact[i * dims + c]).abs())
+                .fold(0.0, f64::max);
+            assert!(err <= 1e-3 * scale, "component {c}: {err} of {scale}");
+        }
     }
 
     #[test]
     fn the_pca_keeps_at_most_fifty_and_at_most_width_minus_one() {
         let data: Vec<Scalar> = (0..40 * 4).map(|i| ((i * 37) % 11) as Scalar).collect();
-        let (_, dims) = seurat_pca(&data, 40, 4, 30);
+        let (_, dims) = seurat_pca(&data, 40, 4, 30, 1);
         assert_eq!(dims, 3);
-        let (scores, dims) = seurat_pca(&data, 40, 4, 2);
+        let (scores, dims) = seurat_pca(&data, 40, 4, 2, 1);
         assert_eq!(dims, 2);
         assert_eq!(scores.len(), 80);
+    }
+
+    /// A column without variance is dropped before the cap, as Seurat's
+    /// `CheckFeatures` drops it: four columns, one constant, three components
+    /// at most… minus one.
+    #[test]
+    fn a_constant_column_does_not_count_towards_the_cap() {
+        let data: Vec<Scalar> = (0..40)
+            .flat_map(|i| {
+                [
+                    ((i * 37) % 11) as Scalar,
+                    5.0,
+                    ((i * 13) % 7) as Scalar,
+                    (i % 3) as Scalar,
+                ]
+            })
+            .collect();
+        let (_, dims) = seurat_pca(&data, 40, 4, 30, 1);
+        assert_eq!(dims, 2);
     }
 
     #[test]
@@ -671,7 +949,7 @@ mod tests {
                 ]
             })
             .collect();
-        let (scores, dims) = seurat_pca(&data, n, 3, 2);
+        let (scores, dims) = seurat_pca(&data, n, 3, 2, 1);
         let var = |c: usize| {
             let m = (0..n).map(|i| scores[i * dims + c]).sum::<f64>() / n as f64;
             assert!(m.abs() < 1e-9);
@@ -680,6 +958,83 @@ mod tests {
                 .sum::<f64>()
         };
         assert!(var(0) >= var(1));
+    }
+
+    /// The `CPU` of the Reduction box changes the time, not the embedding.
+    #[test]
+    fn the_embedding_does_not_depend_on_the_thread_count() {
+        let n = 5000; // above the exact threshold and above one Gram block
+        let data: Vec<Scalar> = (0..n)
+            .flat_map(|i| {
+                let t = i as Scalar;
+                [
+                    (t * 0.37).sin(),
+                    (t * 0.11).cos(),
+                    ((i * 13) % 7) as Scalar,
+                    (t * 0.05).sin(),
+                ]
+            })
+            .collect();
+        let params = UmapParams {
+            n_epochs: 5,
+            n_pcs: 3,
+            ..UmapParams::default()
+        };
+        let on = |threads: usize| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| umap_seurat(&data, n, 4, &params))
+        };
+        assert_eq!(on(1), on(4));
+    }
+
+    /// The parallel descent is the sequential one cut into ranges: on a single
+    /// thread there is one range and the layouts agree to the bit. On several
+    /// it still lays the blobs out, just not reproducibly.
+    #[test]
+    fn the_parallel_descent_is_the_sequential_one_on_a_single_thread() {
+        let n = 600;
+        let data: Vec<Scalar> = (0..n)
+            .flat_map(|i| {
+                let blob = if i < n / 2 { 0.0 } else { 20.0 };
+                let t = i as Scalar;
+                [
+                    blob + (t * 0.37).sin(),
+                    blob + (t * 0.11).cos(),
+                    (t * 0.05).sin(),
+                ]
+            })
+            .collect();
+        let params = |parallel_sgd| UmapParams {
+            n_epochs: 50,
+            flavor: crate::reduction::umap::Flavor::Seurat,
+            parallel_sgd,
+            ..UmapParams::default()
+        };
+        let pool = |threads: usize| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+        };
+        let sequential = umap_seurat(&data, n, 3, &params(false));
+        let one = pool(1).install(|| umap_seurat(&data, n, 3, &params(true)));
+        assert_eq!(sequential, one);
+
+        let many = pool(4).install(|| umap_seurat(&data, n, 3, &params(true)));
+        assert!(many.iter().all(|v| v.is_finite()));
+        let mean_x = |rows: std::ops::Range<usize>| {
+            rows.clone().map(|i| many[i * 2] as f64).sum::<f64>() / rows.len() as f64
+        };
+        let mean_y = |rows: std::ops::Range<usize>| {
+            rows.clone().map(|i| many[i * 2 + 1] as f64).sum::<f64>() / rows.len() as f64
+        };
+        let gap = ((mean_x(0..n / 2) - mean_x(n / 2..n)).powi(2)
+            + (mean_y(0..n / 2) - mean_y(n / 2..n)).powi(2))
+        .sqrt();
+        assert!(gap > 1.0, "{gap}");
     }
 
     #[test]

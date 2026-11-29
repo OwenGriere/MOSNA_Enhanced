@@ -391,7 +391,7 @@ fn actions(app: &mut MosnaApp, ui: &mut egui::Ui) {
         ui.scope(|ui| match row.as_slice() {
             [step] => {
                 if step_button(ui, *step, None).clicked() {
-                    app.start(*step);
+                    app.request_start(*step);
                 }
             }
             steps => {
@@ -415,7 +415,7 @@ fn actions(app: &mut MosnaApp, ui: &mut egui::Ui) {
                         ui.horizontal(|ui| {
                             for step in steps {
                                 if step_button(ui, *step, Some(width)).clicked() {
-                                    app.start(*step);
+                                    app.request_start(*step);
                                 }
                             }
                         });
@@ -423,7 +423,7 @@ fn actions(app: &mut MosnaApp, ui: &mut egui::Ui) {
                     None => {
                         for step in steps {
                             if step_button(ui, *step, None).clicked() {
-                                app.start(*step);
+                                app.request_start(*step);
                             }
                         }
                     }
