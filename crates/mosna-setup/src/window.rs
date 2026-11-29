@@ -221,11 +221,15 @@ impl Setup {
             "Installer le module de figures (Python, environ 85 Mo)",
         );
         ui.add_space(10.0);
-        ui.weak(
+        ui.weak(if place::is_package(&self.source) {
+            // A release: the binaries are already built.
+            "Version précompilée : rien à compiler. Seul Python est installé s'il manque, pour \
+             le module de figures. L'installation prend quelques minutes."
+        } else {
             "Ce qui manque (outils C++ de Microsoft, Rust, Python) est installé automatiquement. \
              La première installation peut prendre 20 à 40 minutes, et Windows demandera une \
-             autorisation administrateur pour les outils C++.",
-        );
+             autorisation administrateur pour les outils C++."
+        });
 
         if self.confirm_update {
             ui.add_space(10.0);

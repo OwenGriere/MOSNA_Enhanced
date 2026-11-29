@@ -5,9 +5,28 @@ use std::path::{Path, PathBuf};
 /// The name the folder takes wherever it is put.
 pub const FOLDER_NAME: &str = "MOSNA_Enhanced";
 
-/// Whether `directory` is a MOSNA source folder.
+/// Whether `directory` is a MOSNA folder to install from: a source checkout,
+/// or a downloaded release.
 pub fn is_mosna(directory: &Path) -> bool {
+    is_source(directory) || is_package(directory)
+}
+
+/// A source checkout, which has to be compiled.
+pub fn is_source(directory: &Path) -> bool {
     directory.join("Cargo.toml").is_file() && directory.join("crates/mosna-install").is_dir()
+}
+
+/// A downloaded release: the binaries already built, beside the configuration
+/// they start from — what `install.sh` recognises by `mosna-install` sitting
+/// beside it. Nothing to compile, so none of the build tools are needed.
+pub fn is_package(directory: &Path) -> bool {
+    ["mosna", "mosna-gui", "mosna-install"]
+        .iter()
+        .all(|binary| directory.join(crate::install::exe(binary)).is_file())
+        && directory
+            .join("CONFIG")
+            .join("configuration.yaml")
+            .is_file()
 }
 
 /// Windows compares paths without regard to case.
@@ -160,6 +179,38 @@ mod tests {
         std::fs::create_dir_all(directory.join("crates/mosna-install")).unwrap();
         std::fs::write(directory.join("Cargo.toml"), "[workspace]").unwrap();
         std::fs::write(directory.join("crates/mosna-install/lib.rs"), "x").unwrap();
+    }
+
+    /// What a release zip unpacks to.
+    fn fake_package(directory: &Path) {
+        std::fs::create_dir_all(directory.join("CONFIG")).unwrap();
+        std::fs::write(directory.join("CONFIG/configuration.yaml"), "").unwrap();
+        for binary in ["mosna", "mosna-gui", "mosna-install"] {
+            std::fs::write(directory.join(crate::install::exe(binary)), "").unwrap();
+        }
+    }
+
+    #[test]
+    fn a_release_is_recognised_without_its_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("mosna");
+        fake_package(&package);
+        assert!(is_package(&package));
+        assert!(!is_source(&package));
+        assert!(is_mosna(&package));
+
+        // A binary missing is not a release one can install from.
+        std::fs::remove_file(package.join(crate::install::exe("mosna-gui"))).unwrap();
+        assert!(!is_package(&package));
+        assert!(!is_mosna(&package));
+    }
+
+    #[test]
+    fn a_checkout_is_not_taken_for_a_release() {
+        let dir = tempfile::tempdir().unwrap();
+        fake_mosna(dir.path());
+        assert!(is_source(dir.path()));
+        assert!(!is_package(dir.path()));
     }
 
     #[test]

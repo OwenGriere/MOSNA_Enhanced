@@ -59,8 +59,10 @@ renderer in `python/` draws it.
 | installed into | `%LOCALAPPDATA%\Programs\MOSNA` | `~/.local` (or `--prefix`) |
 | first install | 20 to 40 minutes | a few minutes |
 
-Both build MOSNA from the sources, then hand over to the same installer,
-`mosna-install`, so the result is the same on both: the `mosna` and
+From a checkout, both build MOSNA from the sources; from a
+[release](https://github.com/OwenGriere/MOSNA_Enhanced/releases), both use the
+binaries it carries and compile nothing. Either way they hand over to the same
+installer, `mosna-install`, so the result is the same on both: the `mosna` and
 `mosna-gui` binaries, the starting configuration, the icon, a desktop shortcut
 and an application menu entry, and — unless the figures are left out — a
 Python environment of its own for the figure renderer. Nothing is written into
@@ -98,6 +100,13 @@ installed folder only keeps the files for its own system.
    5. deletes `install.sh`.
 5. At the end, **Lancer MOSNA** opens the interface. Afterwards, start it from
    the desktop shortcut or the Start Menu.
+
+The quicker way is a
+[release](https://github.com/OwenGriere/MOSNA_Enhanced/releases): download
+`mosna-windows-x86_64.zip`, extract it, and double-click the
+**`INSTALLATION.exe`** inside. It finds the binaries already built beside it,
+so steps 4.2 and 4.3 shrink to Python alone, when the figures are wanted and
+it is missing: no C++ build tools, no Rust, no compilation — a few minutes.
 
 Leave the window open until it says so: it cannot be closed while installing.
 Everything it prints is also kept in `%TEMP%\mosna-install.log`, which is the

@@ -5,6 +5,11 @@
 //! but first installs whatever a fresh Windows lacks for that: the Microsoft
 //! C++ build tools, which Rust links with, Rust itself, and Python when the
 //! figures are wanted.
+//!
+//! A downloaded release has nothing to build: its binaries are beside the
+//! installer. Then neither the build tools nor Rust are installed, and
+//! `mosna-install` is run from the folder itself — only Python, for the
+//! figures, may still be needed.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -116,17 +121,38 @@ fn install(choices: &Choices, report: &mut Reporter) -> Result<PathBuf, String> 
         })?;
     report.line(format!("MOSNA est dans {}", root.display()));
 
-    install_build_tools(&root, report)?;
-    let cargo = install_rust(&root, report)?;
+    let packaged = place::is_package(&root);
+    let cargo = if packaged {
+        report.line("Version précompilée : rien à compiler.");
+        None
+    } else {
+        install_build_tools(&root, report)?;
+        Some(install_rust(&root, report)?)
+    };
     let python = if choices.figures {
         Some(install_python(&root, report)?)
     } else {
         None
     };
 
+    let build_dir = match cargo {
+        None => root.clone(),
+        Some(cargo) => {
+            compile(&root, &cargo, report)?;
+            root.join("target").join("release")
+        }
+    };
+
+    report.step("Installation de MOSNA");
+    hand_over(choices, &root, &build_dir, python.as_ref(), report)?;
+    Ok(root)
+}
+
+/// `cargo build --release` of the three binaries, in a source checkout.
+fn compile(root: &Path, cargo: &Path, report: &mut Reporter) -> Result<(), String> {
     report.step("Compilation de MOSNA (10 à 20 minutes la première fois)");
     let cargo_bin = cargo.parent().map(Path::to_path_buf).unwrap_or_default();
-    let mut build = Command::new(&cargo);
+    let mut build = Command::new(cargo);
     build
         .args([
             "build",
@@ -138,7 +164,7 @@ fn install(choices: &Choices, report: &mut Reporter) -> Result<PathBuf, String> 
             "--bin",
             "mosna-install",
         ])
-        .current_dir(&root)
+        .current_dir(root)
         .env("PATH", prepend_path(&cargo_bin))
         // Cargo's colours, which the window shows; no progress bar, which
         // would only be noise in a log.
@@ -149,19 +175,27 @@ fn install(choices: &Choices, report: &mut Reporter) -> Result<PathBuf, String> 
             "La compilation de MOSNA a échoué. Le détail est dans le journal ci-dessus.".into(),
         );
     }
+    Ok(())
+}
 
-    report.step("Installation de MOSNA");
-    let build_dir = root.join("target").join("release");
+/// Hand over to `mosna-install`, from `build_dir`.
+fn hand_over(
+    choices: &Choices,
+    root: &Path,
+    build_dir: &Path,
+    python: Option<&PathBuf>,
+    report: &mut Reporter,
+) -> Result<(), String> {
     let mut installer = Command::new(build_dir.join(exe("mosna-install")));
     installer
         .arg("--build-dir")
-        .arg(&build_dir)
+        .arg(build_dir)
         .arg("--config")
         .arg(root.join("CONFIG").join("configuration.yaml"))
         .arg("--icon")
         .arg(root.join("assets").join("logo.ico"))
-        .current_dir(&root);
-    if let Some(python) = &python {
+        .current_dir(root);
+    if let Some(python) = python {
         installer
             .arg("--renderer")
             .arg(root.join("python"))
@@ -181,7 +215,7 @@ fn install(choices: &Choices, report: &mut Reporter) -> Result<PathBuf, String> 
             "L'installation de MOSNA a échoué. Le détail est dans le journal ci-dessus.".into(),
         );
     }
-    Ok(root)
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

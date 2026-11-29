@@ -103,16 +103,14 @@ jobs:
   # a matrix entry cannot be turned off with `if:` (the matrix context is not
   # available there), a separate job can.
   #
-  # Run on demand only (`workflow_dispatch`, from the Actions tab), not on a
-  # tag: the zip it makes is not installable on Windows yet. It carries
-  # install.sh, which needs bash, and not INSTALLATION.exe — and INSTALLATION.exe
-  # builds from a source checkout, which the zip is not. Until one of them
-  # installs from pre-built binaries, publishing the zip would ship a package
-  # nobody can install. Turning it on for tags is deleting the `if:` line below.
+  # Runs on every tag, like the Linux build. The zip carries INSTALLATION.exe
+  # and UNINSTALL.exe beside the binaries: INSTALLATION.exe recognises a
+  # pre-built release (`mosna-setup`'s `place::is_package`) and installs from
+  # it directly — no C++ build tools, no Rust, no compilation; only Python, for
+  # the figures, when it is missing.
   # ---------------------------------------------------------------------------
   build-windows:
     name: build (windows-latest)
-    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     env:
       TARGET: x86_64-pc-windows-msvc
@@ -131,10 +129,13 @@ jobs:
         with:
           key: release-x86_64-pc-windows-msvc
 
+      # The graphical installer and uninstaller too: on Windows they are how a
+      # release is installed, where Linux has install.sh.
       - name: Build
         run: >
           cargo build --release --target ${{ env.TARGET }}
           --bin mosna --bin mosna-gui --bin mosna-install
+          --bin mosna-setup --bin mosna-uninstall
 
       - name: Assemble the package
         shell: bash
@@ -145,6 +146,8 @@ jobs:
           for binary in mosna mosna-gui mosna-install; do
             cp "target/$TARGET/release/$binary.exe" "$out/"
           done
+          cp "target/$TARGET/release/mosna-setup.exe" "$out/INSTALLATION.exe"
+          cp "target/$TARGET/release/mosna-uninstall.exe" "$out/UNINSTALL.exe"
           cp -r CONFIG assets python "$out/"
           cp install.sh "$out/"
           cp README.md "$out/"
@@ -159,8 +162,9 @@ jobs:
           name: mosna-windows-x86_64.zip
           path: mosna-windows-x86_64.zip
 
-  # A skipped `needs` would skip this job too, hence the explicit condition:
-  # publish as soon as the Linux build succeeded and Windows did not fail.
+  # Both packages, or no release: a release without the Windows archive would
+  # leave Windows users with nothing to download and no sign of why. The
+  # explicit condition keeps a skipped `needs` from skipping this job silently.
   publish:
     name: publish
     needs: [build, build-windows]
@@ -168,7 +172,7 @@ jobs:
     if: >
       !cancelled() && startsWith(github.ref, 'refs/tags/v')
       && needs.build.result == 'success'
-      && needs.build-windows.result != 'failure'
+      && needs.build-windows.result == 'success'
     steps:
       - uses: actions/download-artifact@v4
         with:
