@@ -32,7 +32,10 @@ fn shipped_tysserand_section_is_accepted() {
     let tys = TysserandConfig::from_raw(&cfg).expect("Tysserand section must be typed");
     assert_eq!(tys.patient_column, "patient");
     assert_eq!(tys.extension, "parquet");
-    assert!(tys.cpu >= 1);
+    assert_ne!(
+        tys.cpu,
+        Some(mosna_config::model::niche_params::Cpu::Count(0))
+    );
 }
 
 /// The shipped file leaves `Phenotype column` and `Column to aggregate` unset

@@ -38,10 +38,11 @@ pub struct ModeInputs {
     pub name: String,
     /// The cells processed at once: the cohort, or the largest sample.
     pub cells: u64,
-    /// Columns aggregated, after any variable-feature selection.
+    /// Columns aggregated.
     pub aggregated_columns: u64,
-    /// Whether a variable-feature selection reads the nodes files first.
-    pub selects_variable_features: bool,
+    /// NAS features the Seurat mode keeps for `ScaleData` and the PCA, when
+    /// its variable-feature selection keeps fewer than the table holds.
+    pub variable_features: Option<u64>,
     pub reduction: Option<ReductionInputs>,
     pub clusterer: Clusterer,
     pub k_cluster: u64,
@@ -143,15 +144,6 @@ fn estimate_mode(cohort: &CohortInputs, mode: &ModeInputs) -> ModeEstimate {
         })
     };
 
-    if mode.selects_variable_features {
-        // Before the table exists: one batch decoded, and its columns copied.
-        push(
-            "Variable features (vst), batch by batch",
-            2 * (BATCH_VALUES * 8).min(n * cohort.columns_read.max(1) * 8 + 4096),
-            0,
-        );
-    }
-
     // One sample at a time: its columns as Arrow holds them and, at worst, a
     // converted copy; its edges as read, as pairs and as adjacency; a
     // neighbourhood scratch per thread.
@@ -179,8 +171,15 @@ fn estimate_mode(cohort: &CohortInputs, mode: &ModeInputs) -> ModeEstimate {
     if let Some(r) = &mode.reduction {
         let k = r.n_neighbors;
         let reduction = if r.seurat {
+            // The selected features are copied out of the table; the PCA
+            // then works on that copy alone.
+            let (pca_width, selected) = match mode.variable_features {
+                Some(kept) => (kept.min(width), n * kept.min(width) * 4),
+                None => (width, 0),
+            };
             let basis = r.n_pcs + 7;
-            let irlba = 4 * basis * (n + width) * 8 + n.div_ceil(4096) * width * 8 * 2;
+            let irlba =
+                4 * basis * (n + pca_width) * 8 + n.div_ceil(4096) * pca_width * 8 * 2 + selected;
             let pcs = n * r.n_pcs * 12;
             let forest = ANNOY_TREES * n * 16;
             let graph = n * k * 184;
@@ -273,7 +272,7 @@ mod tests {
             name: "Aggregated nodes".into(),
             cells,
             aggregated_columns: columns,
-            selects_variable_features: true,
+            variable_features: Some(2000),
             reduction: Some(ReductionInputs {
                 seurat,
                 n_neighbors: 30,

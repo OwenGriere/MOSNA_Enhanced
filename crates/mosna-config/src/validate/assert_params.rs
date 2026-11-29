@@ -82,9 +82,22 @@ fn assert_tysserand(c: &Value) -> Result<()> {
         "Sample column name parameter must be str or None",
     )?;
     require_str(c, "Extension", "Extension parameter must be str")?;
-    require_int(c, "CPU", "CPU parameter must be int")?;
-    require_int(c, "Min neighbors", "CPU parameter must be int")?;
+    assert_cpu(c)?;
+    require_int(c, "Min neighbors", "Min neighbors parameter must be int")?;
     assert_delaunay_trimming(c)
+}
+
+/// A `CPU` key, in Tysserand or in a niche sub-section: absent or null (every
+/// core), an integer of at least 1, or `max`.
+fn assert_cpu(c: &Value) -> Result<()> {
+    match c.get("CPU") {
+        None | Some(Value::Null) => Ok(()),
+        Some(value) if value.as_i64().is_some_and(|n| n >= 1) => Ok(()),
+        Some(Value::String(text)) if text.trim().eq_ignore_ascii_case("max") => Ok(()),
+        Some(_) => Err(ConfigError::assertion(
+            "CPU must be an integer of at least 1, or max",
+        )),
+    }
 }
 
 /// The four optional Delaunay trimming keys: absent or null means the
@@ -254,27 +267,21 @@ fn assert_niche_subsection(c: &Value) -> Result<()> {
         }
     }
     // `FindVariableFeatures`' `nfeatures`. Optional: without it, every column.
-    match c.get("n_variable_features") {
-        None | Some(Value::Null) => {}
-        Some(value) if value.as_i64().is_some_and(|n| n >= 1) => {}
-        Some(_) => {
-            return Err(ConfigError::assertion(
-                "n_variable_features must be an integer of at least 1, or null",
-            ))
+    // Read under its current name or its former one, `n_variable_features`.
+    for key in ["select_nb_of_most_variable_features", "n_variable_features"] {
+        match c.get(key) {
+            None | Some(Value::Null) => {}
+            Some(value) if value.as_i64().is_some_and(|n| n >= 1) => {}
+            Some(_) => {
+                return Err(ConfigError::assertion(format!(
+                    "{key} must be an integer of at least 1, or null"
+                )))
+            }
         }
     }
     // The reduction's thread count. Optional: without it the section's own
     // `CPU`, then every core, is used.
-    match c.get("CPU") {
-        None | Some(Value::Null) => {}
-        Some(value) if value.as_i64().is_some_and(|n| n >= 1) => {}
-        Some(Value::String(text)) if text.trim().eq_ignore_ascii_case("max") => {}
-        Some(_) => {
-            return Err(ConfigError::assertion(
-                "CPU must be an integer of at least 1, or max",
-            ))
-        }
-    }
+    assert_cpu(c)?;
 
     // Numbers, not floats. `min_dist: 0` is the first value of any sweep that
     // walks `min_dist` from zero, and YAML spells it as an integer; refusing it
@@ -429,7 +436,21 @@ Min neighbors: 3
     fn tysserand_rejects_a_non_integer_cpu() {
         let yaml = TYSSERAND_OK.replace("CPU: 20", "CPU: many");
         let err = assert_params(Analysis::Tysserand, &value(&yaml)).unwrap_err();
-        assert_eq!(err.to_string(), "CPU parameter must be int");
+        assert_eq!(
+            err.to_string(),
+            "CPU must be an integer of at least 1, or max"
+        );
+    }
+
+    /// `CPU` reads as the Reduction box's: `max`, nothing, or at least 1.
+    #[test]
+    fn tysserand_cpu_takes_max_or_nothing_but_not_zero() {
+        for ok in ["CPU: max", "CPU: null", ""] {
+            let yaml = TYSSERAND_OK.replace("CPU: 20", ok);
+            assert_params(Analysis::Tysserand, &value(&yaml)).unwrap();
+        }
+        let yaml = TYSSERAND_OK.replace("CPU: 20", "CPU: 0");
+        assert!(assert_params(Analysis::Tysserand, &value(&yaml)).is_err());
     }
 
     /// The trimming keys are optional: a configuration written before they
@@ -694,6 +715,11 @@ normalize: all
         assert!(check(&format!("{base}CPU: 0\n")).is_err());
         assert!(check(&format!("{base}CPU: max\n")).is_ok());
         assert!(check(&format!("{base}n_variable_features: 2000\n")).is_ok());
+        assert!(check(&format!(
+            "{base}select_nb_of_most_variable_features: 2000\n"
+        ))
+        .is_ok());
+        assert!(check(&format!("{base}select_nb_of_most_variable_features: 0\n")).is_err());
         assert!(check(&format!("{base}n_variable_features: null\n")).is_ok());
         assert!(check(&format!("{base}n_variable_features: 0\n")).is_err());
         assert!(check(&format!("{base}CPU: four\n")).is_err());

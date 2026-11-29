@@ -359,7 +359,9 @@ fn an_invalid_configuration_surfaces_the_validation_message() {
     .unwrap_err();
 
     assert!(
-        error.to_string().contains("CPU parameter must be int"),
+        error
+            .to_string()
+            .contains("CPU must be an integer of at least 1, or max"),
         "{error}"
     );
 }

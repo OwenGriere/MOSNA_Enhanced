@@ -1,7 +1,10 @@
 //! The Parameters panel's layout — port of `ParametersPanel._add_section_tab`,
 //! `_add_niche_general_tab` and `_add_niche_subsection_tab`.
 
-use mosna_config::model::niche_params::{UmapMode, DEFAULT_N_PCS};
+use mosna_config::model::niche_params::{
+    UmapMode, DEFAULT_N_PCS, IMPLEMENTED_STAT_FUNCS, LEGACY_VARIABLE_FEATURES_KEY,
+    VARIABLE_FEATURES_KEY,
+};
 use mosna_config::model::tysserand::{
     DEFAULT_TRIM_DISTANCE_RATIO, DEFAULT_TRIM_MIN_DISTANCE, DEFAULT_TRIM_NUMBER_OF_EDGES,
     TRIM_DISTANCE, TRIM_DISTANCE_RATIO, TRIM_KEYS, TRIM_MIN_DISTANCE, TRIM_NUMBER_OF_EDGES,
@@ -9,7 +12,7 @@ use mosna_config::model::tysserand::{
 use mosna_config::RawConfig;
 use serde_yaml::Value;
 
-use crate::model::field::{Field, BROWSER_KEYS};
+use crate::model::field::{Field, BROWSER_KEYS, TYSSERAND_CPU_TOOLTIP};
 
 /// Keys of the niche General tab, split into the two boxes the Python builds.
 const NICHE_GENERAL_KEYS: &[&str] = &[
@@ -30,12 +33,12 @@ const NICHE_REPLOT_KEYS: &[&str] = &[
 
 /// Keys of a niche sub-section, split into its boxes.
 ///
-/// The variable-feature selection comes first: it decides which columns are
-/// aggregated, before anything is reduced.
-const NICHE_VARIABLE_KEYS: &[&str] = &["n_variable_features"];
+/// The variable-feature selection is Seurat's, so it sits in the Reduction
+/// box between `umap_mode`, which decides whether it applies, and `CPU`.
 const NICHE_REDUCTION_KEYS: &[&str] = &[
     "reducer_type",
     "umap_mode",
+    VARIABLE_FEATURES_KEY,
     "CPU",
     "dim_clust",
     "n_neighbors",
@@ -46,8 +49,9 @@ const NICHE_REDUCTION_KEYS: &[&str] = &[
 
 /// Keys a niche sub-section no longer reads, dropped from the form and from
 /// the file it writes back: `init` gave way to `umap_mode`, each mode starting
-/// its layout the way its implementation does.
-const RETIRED_NICHE_KEYS: &[&str] = &["init"];
+/// its layout the way its implementation does. `n_variable_features` was
+/// renamed `select_nb_of_most_variable_features`; its value is carried over.
+const RETIRED_NICHE_KEYS: &[&str] = &["init", LEGACY_VARIABLE_FEATURES_KEY];
 
 /// Keys the niche General tab no longer shows, dropped from the file it writes
 /// back: `CPU` moved into each sub-section's Reduction box, the only stage that
@@ -272,7 +276,7 @@ impl Form {
             for tab in &section.tabs {
                 for group in &tab.groups {
                     for field in &group.fields {
-                        let value = field.value();
+                        let value = self.capped(&section.name, &tab.name, field);
                         if tab.name == "General" {
                             config.set(&section.name, &field.key, value);
                         } else {
@@ -283,6 +287,33 @@ impl Form {
                 drop_retired(config, &section.name, &tab.name);
             }
         }
+    }
+
+    /// The value a field writes back, `select_nb_of_most_variable_features`
+    /// capped by the width of the NAS table: the columns the General tab
+    /// aggregates times the statistics of the tab's `stat_funcs`. There are no
+    /// more features to select from than that.
+    fn capped(&self, section: &str, tab: &str, field: &Field) -> Value {
+        let value = field.value();
+        if field.key != VARIABLE_FEATURES_KEY {
+            return value;
+        }
+        let Some(wanted) = value.as_u64() else {
+            return value;
+        };
+        let columns = match self
+            .field(section, "General", "Column to aggregate")
+            .map(Field::value)
+        {
+            Some(Value::Sequence(columns)) if !columns.is_empty() => columns.len() as u64,
+            _ => return value,
+        };
+        let statistics = self
+            .field(section, tab, "stat_funcs")
+            .map_or(IMPLEMENTED_STAT_FUNCS.len(), |f| {
+                stat_functions(&f.value()).len()
+            }) as u64;
+        Value::from(wanted.min(columns * statistics))
     }
 
     /// Write back one tab of one section, leaving the rest of the document
@@ -302,7 +333,7 @@ impl Form {
         };
         for group in &tab_state.groups {
             for field in &group.fields {
-                let value = field.value();
+                let value = self.capped(&section_state.name, &tab_state.name, field);
                 if tab_state.name == "General" {
                     config.set(&section_state.name, &field.key, value);
                 } else {
@@ -327,8 +358,9 @@ impl Form {
     ///
     /// The reduction picker does the same for its own box. `dim_clust`,
     /// `min_dist`, `metric`, `umap_mode`, `CPU` and `n_pcs` are read by the reducer
-    /// alone, so `reducer_type: none` retires them; `n_pcs` is also retired by
-    /// the umap-learn mode, which reduces the features themselves.
+    /// alone, so `reducer_type: none` retires them; `n_pcs` and
+    /// `select_nb_of_most_variable_features` are also retired by the
+    /// umap-learn mode, which reduces every feature itself.
     /// `n_neighbors` is retired by `none` too unless leiden is the clusterer:
     /// it then still caps leiden's graph degree through `effective_k_cluster`,
     /// whereas gmm and spectral never read it.
@@ -341,6 +373,24 @@ impl Form {
     fn refresh_enablement(&mut self) {
         for section in &mut self.sections {
             for tab in &mut section.tabs {
+                // `stat_names` follows `stat_funcs`: one suffix per statistic,
+                // the function's name without `np.`. It is not the user's to
+                // edit, so it stays greyed out.
+                let names = tab
+                    .groups
+                    .iter()
+                    .flat_map(|g| g.fields.iter())
+                    .find(|f| f.key == "stat_funcs")
+                    .map(|f| stat_names_for(&stat_functions(&f.value())));
+                for field in tab.groups.iter_mut().flat_map(|g| g.fields.iter_mut()) {
+                    if field.key == "stat_names" {
+                        if let Some(names) = &names {
+                            field.set_text(names);
+                        }
+                        field.enabled = false;
+                    }
+                }
+
                 let chosen = |key: &str| {
                     tab.groups
                         .iter()
@@ -383,8 +433,10 @@ impl Form {
                             "min_cluster_size" => is(&algorithm, &["hdbscan"]),
                             "dim_clust" | "min_dist" | "metric" | "umap_mode" | "CPU" => reduces,
                             "n_neighbors" => reduces || is(&algorithm, &["leiden"]),
-                            // Only Seurat reduces principal components first.
-                            "n_pcs" => reduces && is(&mode, &["seurat"]),
+                            "stat_names" => false,
+                            // Only Seurat reduces principal components first,
+                            // and selects the variable features before that.
+                            "n_pcs" | VARIABLE_FEATURES_KEY => reduces && is(&mode, &["seurat"]),
                             _ => true,
                         };
                     }
@@ -392,6 +444,43 @@ impl Form {
             }
         }
     }
+}
+
+/// The statistics a `stat_funcs` value asks for, as the run reads them: a
+/// comma-separated text or a list, capped by what the aggregation implements,
+/// never empty.
+fn stat_functions(value: &Value) -> Vec<String> {
+    let mut functions: Vec<String> = match value {
+        Value::String(text) => text
+            .split(',')
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect(),
+        Value::Sequence(items) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    };
+    if functions.is_empty() {
+        functions = IMPLEMENTED_STAT_FUNCS
+            .iter()
+            .map(|f| f.to_string())
+            .collect();
+    }
+    functions.truncate(IMPLEMENTED_STAT_FUNCS.len());
+    functions
+}
+
+/// The `stat_names` text for those statistics: `[mean, std]` for
+/// `np.mean,np.std`.
+fn stat_names_for(functions: &[String]) -> String {
+    let names: Vec<&str> = functions
+        .iter()
+        .map(|f| f.trim().trim_start_matches("np."))
+        .collect();
+    format!("[{}]", names.join(", "))
 }
 
 /// The cores this machine offers, the top of the `CPU` drop-down.
@@ -504,13 +593,26 @@ fn build_section(name: &str, body: &Value) -> Section {
         // same treatment as the trimming keys. The retired `init` goes.
         let is_niche_tab = is_niche && (sub_name == "Aggregated nodes" || sub_name == "Per sample");
         if is_niche_tab {
+            // The former name of the selection gives its value to the new one
+            // when the file has no value under the new name.
+            let legacy = entries
+                .iter()
+                .find(|(k, v)| k == LEGACY_VARIABLE_FEATURES_KEY && !v.is_null())
+                .map(|(_, v)| v.clone());
+            if let Some(value) = legacy {
+                match entries.iter_mut().find(|(k, _)| k == VARIABLE_FEATURES_KEY) {
+                    Some((_, current)) if current.is_null() => *current = value,
+                    Some(_) => {}
+                    None => entries.push((VARIABLE_FEATURES_KEY.to_string(), value)),
+                }
+            }
             entries.retain(|(key, _)| !RETIRED_NICHE_KEYS.contains(&key.as_str()));
         }
         if is_niche_tab && entries.iter().any(|(key, _)| key == "reducer_type") {
             // Optional too: without it every column is aggregated, which an
             // empty box says and writes back as null.
-            if !entries.iter().any(|(k, _)| k == "n_variable_features") {
-                entries.insert(0, ("n_variable_features".to_string(), Value::Null));
+            if !entries.iter().any(|(k, _)| k == VARIABLE_FEATURES_KEY) {
+                entries.push((VARIABLE_FEATURES_KEY.to_string(), Value::Null));
             }
             if !entries.iter().any(|(k, _)| k == "CPU") {
                 let cpu = section_cpu
@@ -538,9 +640,13 @@ fn build_section(name: &str, body: &Value) -> Section {
             }
             // The mode decides what the rest of the box means — which
             // defaults fill it, whether `n_pcs` applies — so it is shown
-            // right under the reducer, and the threads it runs on right under
-            // it, whatever order the file uses.
-            for (key, after) in [("umap_mode", "reducer_type"), ("CPU", "umap_mode")] {
+            // right under the reducer, then the selection that only it reads,
+            // then the threads, whatever order the file uses.
+            for (key, after) in [
+                ("umap_mode", "reducer_type"),
+                (VARIABLE_FEATURES_KEY, "umap_mode"),
+                ("CPU", VARIABLE_FEATURES_KEY),
+            ] {
                 if let Some(from) = entries.iter().position(|(k, _)| k == key) {
                     let moved = entries.remove(from);
                     let at = entries
@@ -556,7 +662,6 @@ fn build_section(name: &str, body: &Value) -> Section {
             let mut groups = grouped(
                 &entries,
                 &[
-                    ("Variable features", NICHE_VARIABLE_KEYS),
                     ("Reduction", NICHE_REDUCTION_KEYS),
                     ("Clustering", NICHE_CLUSTERING_KEYS),
                     ("Niche Normalisation", NICHE_NORM_KEYS),
@@ -603,10 +708,12 @@ fn build_section(name: &str, body: &Value) -> Section {
 /// can drive from here, and gets a single box as before.
 fn tysserand_groups(general: &[(String, Value)]) -> Vec<Group> {
     let Some(split) = general.iter().position(|(key, _)| key == "Edges method") else {
-        return vec![Group::new(
+        let mut groups = vec![Group::new(
             "General",
             general.iter().map(|(k, v)| Field::for_key(k, v)).collect(),
         )];
+        tysserand_cpu(&mut groups);
+        return groups;
     };
 
     let is_trim = |key: &str| TRIM_KEYS.contains(&key);
@@ -651,7 +758,30 @@ fn tysserand_groups(general: &[(String, Value)]) -> Vec<Group> {
     if !after.is_empty() {
         groups.push(Group::new(TYSSERAND_AFTER_TRIMMING_GROUP, after));
     }
+    tysserand_cpu(&mut groups);
     groups
+}
+
+/// The Tysserand `CPU` as the Reduction box's: a drop-down of `1` to the
+/// cores of this machine, then `max`. An absent key opens on every core, the
+/// run's default, at the end of the last box.
+fn tysserand_cpu(groups: &mut [Group]) {
+    let cores = available_cores();
+    let mut found = false;
+    for field in groups.iter_mut().flat_map(|g| g.fields.iter_mut()) {
+        if field.key == "CPU" {
+            *field = Field::thread_count("CPU", &field.value(), cores);
+            field.tooltip = Some(TYSSERAND_CPU_TOOLTIP);
+            found = true;
+        }
+    }
+    if !found {
+        if let Some(last) = groups.last_mut() {
+            let mut field = Field::thread_count("CPU", &Value::Null, cores);
+            field.tooltip = Some(TYSSERAND_CPU_TOOLTIP);
+            last.fields.push(field);
+        }
+    }
 }
 
 /// Split entries into the named boxes, with anything left over under "Other".
@@ -982,6 +1112,7 @@ Niche Analysis:
             [
                 "reducer_type",
                 "umap_mode",
+                VARIABLE_FEATURES_KEY,
                 "CPU",
                 "dim_clust",
                 "n_neighbors",
@@ -1127,62 +1258,168 @@ Niche Analysis:
         );
     }
 
-    /// `n_variable_features` has a box of its own above the reduction, empty
-    /// when the file has no such key, and an empty box is written back as
-    /// null — every column, as before.
+    /// `select_nb_of_most_variable_features` sits in the Reduction box between
+    /// `umap_mode` and `CPU`, empty when the file has no such key, and an
+    /// empty box is written back as null — every column, as before.
     #[test]
-    fn the_variable_features_box_opens_empty_and_saves_null() {
+    fn the_variable_features_sit_between_umap_mode_and_cpu_and_save_null() {
         let form = form();
-        let tab = form
+        let (section, tab) = ("Niche Analysis", "Aggregated nodes");
+        let reduction: Vec<&str> = form
             .sections
             .iter()
-            .find(|s| s.name == "Niche Analysis")
+            .find(|s| s.name == section)
             .unwrap()
             .tabs
             .iter()
-            .find(|t| t.name == "Aggregated nodes")
-            .unwrap();
-        let titles: Vec<&str> = tab.groups.iter().map(|g| g.title.as_str()).collect();
+            .find(|t| t.name == tab)
+            .unwrap()
+            .groups
+            .iter()
+            .find(|g| g.title == "Reduction")
+            .unwrap()
+            .fields
+            .iter()
+            .map(|f| f.key.as_str())
+            .collect();
         assert_eq!(
-            &titles[..2],
-            ["Variable features", "Reduction"],
-            "{titles:?}"
+            &reduction[..4],
+            ["reducer_type", "umap_mode", VARIABLE_FEATURES_KEY, "CPU"],
+            "{reduction:?}"
         );
-        assert_eq!(
-            text_of_in(
-                &form,
-                "Niche Analysis",
-                "Aggregated nodes",
-                "n_variable_features"
-            ),
-            ""
-        );
+        assert_eq!(text_of_in(&form, section, tab, VARIABLE_FEATURES_KEY), "");
 
         let mut saved = RawConfig::from_yaml_str(SAMPLE).unwrap();
         form.apply_to(&mut saved);
-        let section = saved
-            .section("Niche Analysis")
-            .unwrap()
-            .get("Aggregated nodes")
-            .unwrap();
-        assert_eq!(section.get("n_variable_features"), Some(&Value::Null));
+        let written = saved.section(section).unwrap().get(tab).unwrap();
+        assert_eq!(written.get(VARIABLE_FEATURES_KEY), Some(&Value::Null));
 
         let mut form = form;
-        form.set_text(
-            "Niche Analysis",
-            "Aggregated nodes",
-            "n_variable_features",
-            "2000",
-        );
+        form.set_text(section, tab, VARIABLE_FEATURES_KEY, "2000");
         form.apply_to(&mut saved);
-        let section = saved
-            .section("Niche Analysis")
-            .unwrap()
-            .get("Aggregated nodes")
-            .unwrap();
+        let written = saved.section(section).unwrap().get(tab).unwrap();
         assert_eq!(
-            section.get("n_variable_features").and_then(Value::as_i64),
+            written.get(VARIABLE_FEATURES_KEY).and_then(Value::as_i64),
             Some(2000)
+        );
+    }
+
+    /// The selection is Seurat's: greyed in umap-learn mode and without a
+    /// reduction, editable in seurat mode.
+    #[test]
+    fn the_variable_features_belong_to_the_seurat_mode() {
+        let mut form = form();
+        let (section, tab) = ("Niche Analysis", "Aggregated nodes");
+        assert!(
+            !form.is_enabled(section, tab, VARIABLE_FEATURES_KEY),
+            "umap-learn by default"
+        );
+        form.set_umap_mode(section, tab, "seurat");
+        assert!(form.is_enabled(section, tab, VARIABLE_FEATURES_KEY));
+        form.set_reducer(section, tab, "none");
+        assert!(!form.is_enabled(section, tab, VARIABLE_FEATURES_KEY));
+    }
+
+    /// A file under the former name opens on its value, and is saved under
+    /// the new name alone.
+    #[test]
+    fn the_former_name_is_carried_over() {
+        let yaml = SAMPLE.replace(
+            "    normalize: total\n",
+            "    normalize: total\n    n_variable_features: 7\n",
+        );
+        let config = RawConfig::from_yaml_str(&yaml).unwrap();
+        let form = Form::from_config(&config);
+        let (section, tab) = ("Niche Analysis", "Aggregated nodes");
+        assert_eq!(text_of_in(&form, section, tab, VARIABLE_FEATURES_KEY), "7");
+
+        let mut saved = config;
+        form.apply_to(&mut saved);
+        let written = saved.section(section).unwrap().get(tab).unwrap();
+        assert_eq!(
+            written.get(VARIABLE_FEATURES_KEY).and_then(Value::as_i64),
+            Some(7)
+        );
+        assert!(written.get(LEGACY_VARIABLE_FEATURES_KEY).is_none());
+    }
+
+    /// The count is written back capped by the width of the NAS table: the
+    /// columns to aggregate times the statistics.
+    #[test]
+    fn the_variable_features_are_capped_by_the_nas_features() {
+        let yaml = SAMPLE
+            .replace(
+                "  CPU: 8\n",
+                "  CPU: 8\n  Column to aggregate: [g0, g1, g2, g3, g4]\n",
+            )
+            .replace(
+                "    normalize: total\n",
+                "    normalize: total\n    stat_funcs: np.mean,np.std\n",
+            );
+        let mut config = RawConfig::from_yaml_str(&yaml).unwrap();
+        let mut form = Form::from_config(&config);
+        let (section, tab) = ("Niche Analysis", "Aggregated nodes");
+        let written = |form: &Form, config: &mut RawConfig| {
+            form.apply_to(config);
+            config
+                .section(section)
+                .unwrap()
+                .get(tab)
+                .unwrap()
+                .get(VARIABLE_FEATURES_KEY)
+                .and_then(Value::as_i64)
+        };
+        form.set_text(section, tab, VARIABLE_FEATURES_KEY, "2000");
+        assert_eq!(
+            written(&form, &mut config),
+            Some(10),
+            "five columns, two statistics"
+        );
+        form.set_text(section, tab, VARIABLE_FEATURES_KEY, "7");
+        assert_eq!(
+            written(&form, &mut config),
+            Some(7),
+            "under the cap: as typed"
+        );
+        form.set_text(section, tab, "stat_funcs", "np.mean");
+        form.set_text(section, tab, VARIABLE_FEATURES_KEY, "2000");
+        assert_eq!(
+            written(&form, &mut config),
+            Some(5),
+            "five columns, the mean alone"
+        );
+    }
+
+    /// `stat_names` follows `stat_funcs` and is never edited by hand.
+    #[test]
+    fn stat_names_follow_stat_funcs_and_stay_greyed() {
+        let yaml = SAMPLE.replace(
+            "    normalize: total\n",
+            "    normalize: total\n    stat_funcs: np.mean,np.std\n    stat_names: [a, b]\n",
+        );
+        let mut form = Form::from_config(&RawConfig::from_yaml_str(&yaml).unwrap());
+        let (section, tab) = ("Niche Analysis", "Aggregated nodes");
+        assert_eq!(text_of_in(&form, section, tab, "stat_names"), "[mean, std]");
+        assert!(!form.is_enabled(section, tab, "stat_names"));
+
+        form.set_text(section, tab, "stat_funcs", "np.mean");
+        assert_eq!(text_of_in(&form, section, tab, "stat_names"), "[mean]");
+        assert!(!form.is_enabled(section, tab, "stat_names"));
+        form.set_reducer(section, tab, "none");
+        assert!(!form.is_enabled(section, tab, "stat_names"));
+
+        let mut saved = RawConfig::from_yaml_str(&yaml).unwrap();
+        form.apply_to(&mut saved);
+        let names = saved
+            .section(section)
+            .unwrap()
+            .get(tab)
+            .unwrap()
+            .get("stat_names")
+            .cloned();
+        assert_eq!(
+            names,
+            Some(Value::Sequence(vec![Value::String("mean".into())]))
         );
     }
 
@@ -1228,7 +1465,11 @@ Niche Analysis:
         );
         for form in [missing, written] {
             let keys = keys_of(&form);
-            assert_eq!(&keys[..3], ["reducer_type", "umap_mode", "CPU"], "{keys:?}");
+            assert_eq!(
+                &keys[..4],
+                ["reducer_type", "umap_mode", VARIABLE_FEATURES_KEY, "CPU"],
+                "{keys:?}"
+            );
         }
     }
 

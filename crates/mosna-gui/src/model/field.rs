@@ -56,31 +56,31 @@ pub fn fixed_options(key: &str) -> Option<&'static [&'static str]> {
 /// `ParametersPanel.PARAM_TOOLTIPS`.
 pub fn tooltip(key: &str) -> Option<&'static str> {
     Some(match key {
-        "order" => "Neighborhood order for NAS aggregation.\n1 = direct neighbors only, 2 = includes 2nd-degree neighbors.",
-        "stat_funcs" => "Statistics taken over each neighbourhood.\nnp.mean alone, or np.mean,np.std — this is what decides how many are computed.",
-        "stat_names" => "Column suffixes for the statistics chosen in stat_funcs.\nRenaming them changes the column names, not what is computed.",
-        "clusterer_type" => "Clustering algorithm used to define niches: leiden, gmm or spectral.",
-        "metric" => "Distance metric the reducer compares observations with: euclidean, manhattan or cosine.\nUnused when reducer_type is none.",
-        "normalize" => "Normalization applied to niche features before the model:\ntotal, niche, obs, clr, niche&obs, all.",
-        "reducer_type" => "Dimensionality reduction applied before clustering.\numap: project the features first. none: cluster the aggregated features directly, which greys out the settings below.",
-        "n_variable_features" => "How many of the aggregated columns to keep, ranked as Seurat's FindVariableFeatures (vst) ranks them over the whole cohort: the columns whose variance most exceeds what their mean predicts.\nEmpty: every column (the default). Seurat's own default is 2000.\nMeant for counts, like vst. Ignored when a single categorical column is aggregated (one-hot phenotypes).\nThe selection and its statistics are written under temp/intermediate_files/variable_features.",
-        "n_neighbors" => "Number of neighbors used to build the local graph structure (UMAP / KNN).\nAlso caps k_cluster, so without a reduction it still applies to leiden (unused with gmm or spectral).",
-        "min_dist" => "UMAP parameter: how tightly points can cluster in reduced space.\nSmaller = tighter groups. Unused when reducer_type is none.",
-        "umap_mode" => "Which UMAP implementation is reproduced.\numap-learn (default): Python's umap-learn on the features themselves, spectral start.\nseurat: R Seurat — ScaleData, PCA, then RunUMAP with uwot (Annoy neighbours, ported in Rust as RAnnoy; spectral start) on the first n_pcs components.\nChoosing a mode fills n_neighbors, metric and min_dist with its own defaults (15 / euclidean / 0.1, or 30 / cosine / 0.3); they stay editable.\nUnused when reducer_type is none.",
-        "n_pcs" => "Seurat mode: number of principal components UMAP is run on (RunUMAP dims = 1:n_pcs).\nAt most 50, and at most the number of features minus one.\nUnused in umap-learn mode and when reducer_type is none.",
-        "dim_clust" => "Number of dimensions kept after reduction, used for clustering.\nUnused when reducer_type is none.",
-        "k_cluster" => "Neighbors used during the clustering graph construction step.",
-        "n_clusters" => "Number of clusters to produce (gmm, spectral).",
-        "resolution" => "Leiden granularity. Lower → fewer clusters, higher → more clusters.",
-        "min_cluster_size" => "HDBSCAN minimum cluster size. Below 1.0 it is a fraction of the cohort.\nUnused: HDBSCAN has no CPU implementation.",
-        "Number of shuffle" => "Number of randomizations to build the null distribution for assortativity.",
-        "Edges method" => "How cells left with too few neighbours are reconnected.\nThe network itself is always a Delaunay triangulation.\ndelaunay: shortest edges of the untrimmed triangulation, and shows the trimming settings.\nknn: nearest neighbours.",
-        "Min neighbors" => "Minimum number of neighbours a cell must keep.\nCells below it after trimming are reconnected, by delaunay or knn.",
-        "Trim distance ratio" => "Per-cell cut-off, as a multiple of the cell's reference edge.\nAn edge longer than ratio × reference edge is removed. Default 2.\nLower removes more edges; below 1 even the reference edge is cut.",
-        "Trim number of edges" => "Which of the cell's shortest edges is its reference length (the n-th).\nA cell with no more edges than this is never trimmed. Default 3, at least 1.",
-        "Trim min distance" => "Edges shorter than this are never removed, whatever the ratio.\nIn the unit of the coordinates (µm or pixels). Default 0: no floor.",
-        "Trim distance" => "Global cut-off, applied after the per-cell trimming:\nevery edge at or above this length is removed, wherever it is.\nIn the unit of the coordinates (µm or pixels). Empty: no cut-off (default).",
-        "CPU" => "Number of CPU cores for parallel processing.",
+        "order" => "Neighbourhood depth: 1 = direct neighbours, 2 = also theirs.",
+        "stat_funcs" => "Statistics taken over each neighbourhood: mean, or mean and std.",
+        "stat_names" => "Column suffixes, set from stat_funcs.",
+        "clusterer_type" => "Algorithm that calls the niches: leiden, gmm or spectral.",
+        "metric" => "Distance used by UMAP. Unused without a reduction.",
+        "normalize" => "Rescaling of the niche composition in the figures. all: one per variant.",
+        "reducer_type" => "umap: project before clustering. none: cluster the NAS features as they are.",
+        "select_nb_of_most_variable_features" => "Seurat: keep the N most variable NAS features (vst) before ScaleData.\nEmpty: all. Capped at columns × statistics.",
+        "n_neighbors" => "UMAP neighbourhood size. Also caps k_cluster for leiden.",
+        "min_dist" => "How tightly UMAP packs points. Smaller = tighter groups.",
+        "umap_mode" => "umap-learn: Python's UMAP on the features.\nseurat: ScaleData, PCA, then uwot's UMAP.",
+        "n_pcs" => "Seurat: principal components UMAP runs on (≤ 50).",
+        "dim_clust" => "Dimensions of the projection the clusterer reads.",
+        "k_cluster" => "Neighbours of the graph leiden partitions.",
+        "n_clusters" => "Number of niches (gmm, spectral).",
+        "resolution" => "Leiden granularity: lower = fewer niches.",
+        "min_cluster_size" => "HDBSCAN minimum cluster size. Unused: no CPU implementation.",
+        "Number of shuffle" => "Randomisations building the null distribution.",
+        "Edges method" => "How isolated cells are reconnected: delaunay or knn.",
+        "Min neighbors" => "Neighbours each cell keeps after trimming.",
+        "Trim distance ratio" => "Cut edges longer than ratio × the cell's reference edge. Default 2.",
+        "Trim number of edges" => "Which shortest edge is the reference (n-th). Default 3.",
+        "Trim min distance" => "Edges shorter than this are never cut. Default 0.",
+        "Trim distance" => "Cut every edge at or above this length. Empty: none.",
+        "CPU" => "Cores used for parallel processing.",
         _ => return None,
     })
 }
@@ -90,7 +90,11 @@ pub const THREADS_MAX: &str = "max";
 
 /// The hover text of the Reduction box's `CPU`, which says more than the
 /// other sections' `CPU` does.
-const REDUCTION_CPU_TOOLTIP: &str = "Threads the reduction runs on, up to the cores of this machine (the default), or max.\nA number: the embedding is the same whatever it is, only the time changes.\n  umap-learn: the neighbour search and the gradient descent are parallel.\n  seurat: ScaleData, PCA, RAnnoy and the fuzzy graph are parallel; uwot's gradient descent stays on one thread, its default.\nmax: every core, and in seurat mode uwot's gradient descent runs on them too (n_sgd_threads > 1) — faster, but the embedding then changes from run to run.\nThe run log says how many CPU were used.\nUnused when reducer_type is none.";
+const REDUCTION_CPU_TOOLTIP: &str = "Threads of the reduction (default: every core).\nmax: in seurat mode, also a parallel descent, not reproducible.";
+
+/// The hover text of the Tysserand `CPU`, the same drop-down as the
+/// Reduction box's.
+pub const TYSSERAND_CPU_TOOLTIP: &str = "Samples built at once (default and max: every core).";
 
 /// The kind of editor a key gets.
 #[derive(Debug, Clone, PartialEq)]

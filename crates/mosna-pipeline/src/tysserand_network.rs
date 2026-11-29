@@ -4,6 +4,7 @@ use std::path::Path;
 
 use rayon::prelude::*;
 
+use mosna_config::model::niche_params::Cpu;
 use mosna_config::model::tysserand::EdgesMethod;
 use mosna_config::validate::assert_params::{assert_params, Analysis};
 use mosna_config::{section, RawConfig, TysserandConfig};
@@ -76,10 +77,17 @@ pub fn tysserand_network(
     }
     progress.info("[INFO] Files are well builded");
 
-    let workers = verif_cpu(settings.cpu, total);
+    // `CPU` reads as the Reduction box's does: a number, or `max` / nothing
+    // for every core. The samples are independent, so the networks do not
+    // depend on it, only the time does.
+    let (asked, shown) = match settings.cpu {
+        Some(Cpu::Count(n)) => (n, n.to_string()),
+        Some(Cpu::Max) => (usize::MAX, "max".to_string()),
+        None => (usize::MAX, "unset, every core".to_string()),
+    };
+    let workers = verif_cpu(asked, total);
     progress.info(&format!(
-        "[INFO] Tysserand: {workers} CPU used (CPU: {}; {} cores on this machine; capped by its {total} samples)",
-        settings.cpu,
+        "[INFO] Tysserand: {workers} CPU used (CPU: {shown}; {} cores on this machine; capped by its {total} samples)",
         crate::verif_cpu::available_cores(),
     ));
     let pool = rayon::ThreadPoolBuilder::new()

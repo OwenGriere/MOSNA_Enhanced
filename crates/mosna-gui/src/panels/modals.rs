@@ -310,7 +310,7 @@ fn memory_gate(app: &mut MosnaApp, ctx: &egui::Context) {
                             if report.exceeds_available() {
                                 ui.label(
                                     egui::RichText::new(format!(
-                                        "{line} The run may not fit: lower n_variable_features, \
+                                        "{line} The run may not fit: aggregate fewer columns, \
                                          or run it on a larger machine."
                                     ))
                                     .color(theme::LOG_WARNING)

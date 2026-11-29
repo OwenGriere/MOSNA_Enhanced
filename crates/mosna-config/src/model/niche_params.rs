@@ -54,6 +54,13 @@ pub const IMPLEMENTED_UMAP_MODES: &[&str] = &["umap-learn", "seurat"];
 /// not say — the `dims = 1:30` of Seurat's own vignettes.
 pub const DEFAULT_N_PCS: usize = 30;
 
+/// The key of the variable-feature selection in a niche sub-section.
+pub const VARIABLE_FEATURES_KEY: &str = "select_nb_of_most_variable_features";
+
+/// Its former name, still read from a configuration that has no
+/// [`VARIABLE_FEATURES_KEY`].
+pub const LEGACY_VARIABLE_FEATURES_KEY: &str = "n_variable_features";
+
 /// The reduction's `CPU`: a number of threads, or `max`.
 ///
 /// A number runs every parallel stage on that many threads, and keeps the
@@ -266,10 +273,12 @@ pub struct NicheParams {
     ///
     /// [`NicheAnalysisConfig`]: crate::model::niche::NicheAnalysisConfig
     pub cpu: Option<Cpu>,
-    /// How many of the aggregated columns Seurat's `FindVariableFeatures`
-    /// (`vst`) keeps before the NAS statistics are taken; `None` keeps them
-    /// all. Ignored for a single categorical column, which is one-hot encoded
-    /// into phenotypes rather than selected from.
+    /// How many of the NAS features — the aggregated columns times the
+    /// statistics — Seurat's `FindVariableFeatures` (`vst`) keeps before
+    /// `ScaleData`, from `select_nb_of_most_variable_features` (formerly
+    /// `n_variable_features`); `None` keeps them all. Read in the Seurat mode
+    /// alone, and capped by the width of the NAS table: see
+    /// [`NicheParams::variable_features_for`].
     pub n_variable_features: Option<usize>,
     pub dim_clust: usize,
     pub k_cluster: usize,
@@ -298,7 +307,9 @@ impl NicheParams {
             n_pcs: get_int_or(section, "n_pcs", DEFAULT_N_PCS as i64).max(1) as usize,
             cpu: section.get("CPU").and_then(Cpu::from_value),
             n_variable_features: section
-                .get("n_variable_features")
+                .get(VARIABLE_FEATURES_KEY)
+                .filter(|v| !v.is_null())
+                .or_else(|| section.get(LEGACY_VARIABLE_FEATURES_KEY))
                 .and_then(Value::as_i64)
                 .filter(|&n| n >= 1)
                 .map(|n| n as usize),
@@ -568,24 +579,58 @@ impl NicheParams {
         }
     }
 
+    /// The number of NAS features the Seurat mode keeps, out of the
+    /// `n_features` the aggregation produced (columns × statistics): `None`
+    /// unless the reduction is a Seurat UMAP and fewer are kept than there
+    /// are — the count is capped by that width, and at the cap every feature
+    /// goes to `ScaleData`.
+    ///
+    /// The umap-learn mode, and no reduction at all, read every feature: the
+    /// selection is Seurat's, the step before its `ScaleData`.
+    pub fn variable_features_for(&self, n_features: usize) -> Option<usize> {
+        if !self.selects_variable_features() {
+            return None;
+        }
+        self.n_variable_features
+            .filter(|&k| n_features > 1 && k < n_features)
+    }
+
+    /// Whether this sub-section reads `select_nb_of_most_variable_features`:
+    /// only a UMAP reduction in the Seurat mode.
+    pub fn selects_variable_features(&self) -> bool {
+        self.reducer_type == ReducerType::Umap && self.umap_mode == UmapMode::Seurat
+    }
+
+    /// [`fn@Self::reduction_parameters`], with the variable-feature selection
+    /// when it selects out of the `n_features` the aggregation produced.
+    ///
+    /// The selection is part of the reduction, not of the aggregation: the
+    /// NAS table is the same with or without it, and only what Seurat
+    /// reduces changes. Keeping every feature records nothing, so it is the
+    /// projection that was always computed.
+    pub fn reduction_identity(
+        &self,
+        observations: Option<usize>,
+        n_features: usize,
+    ) -> serde_json::Value {
+        let mut settings = self.reduction_parameters(observations);
+        if let Some(k) = self.variable_features_for(n_features) {
+            settings["variable_features"] = serde_json::json!({ "method": "vst", "n": k });
+        }
+        settings
+    }
+
     /// The aggregation's settings, on the same terms.
     ///
     /// The phenotype vocabulary enters as a count: a one-hot encoding has one
     /// column per phenotype, so a cohort that gained one aggregates into a
     /// different table under settings that are otherwise identical.
-    /// The number of variable columns kept, when the selection applies to
-    /// `columns`: several numeric columns, more of them than are kept.
-    pub fn variable_features_for(&self, columns: &[String]) -> Option<usize> {
-        self.n_variable_features
-            .filter(|&k| columns.len() > 1 && k < columns.len())
-    }
-
     pub fn features_parameters(
         &self,
         columns: &[String],
         n_phenotypes: usize,
     ) -> serde_json::Value {
-        let mut parameters = serde_json::json!({
+        serde_json::json!({
             // The count, not the names: `stat_names` only labels the columns,
             // so renaming a statistic is not a different aggregation, while
             // dropping one is.
@@ -593,13 +638,7 @@ impl NicheParams {
             "column_to_aggregate": columns,
             "order": self.order,
             "n_phenotypes": n_phenotypes,
-        });
-        // Only when it selects something: a configuration that keeps every
-        // column computes what it always did, and must find it again.
-        if let Some(k) = self.variable_features_for(columns) {
-            parameters["variable_features"] = serde_json::json!({ "method": "vst", "n": k });
-        }
-        parameters
+        })
     }
 
     /// Sub-directory holding the clustering artefacts, relative to the reducer
@@ -719,22 +758,67 @@ pub fn split_stat_list(section: &Value, key: &str, default: &[&str]) -> Vec<Stri
 #[cfg(test)]
 mod tests {
 
-    /// The selection enters the aggregation's identity only when it selects:
-    /// keeping every column, or aggregating one categorical column, is the
-    /// aggregation that was always computed.
+    /// The selection enters the reduction's identity only when it selects,
+    /// and never the aggregation's: the NAS table is the same either way.
     #[test]
-    fn the_variable_features_enter_the_identity_only_when_they_select() {
+    fn the_variable_features_enter_the_reduction_only_when_they_select() {
         let of = |yaml: &str| NicheParams::from_value(&serde_yaml::from_str(yaml).unwrap());
-        let genes: Vec<String> = (0..10).map(|g| format!("g{g}")).collect();
-        let none = of("order: 1\n").features_parameters(&genes, 10);
-        let five = of("n_variable_features: 5\n").features_parameters(&genes, 5);
-        let all = of("n_variable_features: 10\n").features_parameters(&genes, 10);
-        let single = of("n_variable_features: 5\n").features_parameters(&genes[..1], 3);
+        let seurat = |line: &str| of(&format!("umap_mode: seurat\n{line}"));
+        let key = |k: usize| format!("select_nb_of_most_variable_features: {k}\n");
+        let five = seurat(&key(5)).reduction_identity(None, 20);
         assert_eq!(five["variable_features"]["n"], 5);
         assert_eq!(five["variable_features"]["method"], "vst");
-        assert!(none.get("variable_features").is_none());
-        assert_eq!(all, none, "keeping every column is no selection");
-        assert!(single.get("variable_features").is_none());
+        assert_eq!(
+            seurat(&key(20)).reduction_identity(None, 20),
+            seurat("").reduction_identity(None, 20),
+            "keeping every feature is no selection"
+        );
+        let genes: Vec<String> = (0..10).map(|g| format!("g{g}")).collect();
+        assert_eq!(
+            seurat(&key(5)).features_parameters(&genes, 10),
+            seurat("").features_parameters(&genes, 10)
+        );
+    }
+
+    /// The selection is Seurat's: the umap-learn mode and no reduction keep
+    /// every feature; at or above the width of the NAS table it keeps them
+    /// all; the former key name is still read.
+    #[test]
+    fn the_variable_features_are_read_in_seurat_mode_only() {
+        let of = |yaml: &str| NicheParams::from_value(&serde_yaml::from_str(yaml).unwrap());
+        let key = "select_nb_of_most_variable_features: 5\n";
+        // Ten columns, two statistics: twenty NAS features.
+        let width = 20;
+        assert_eq!(
+            of(&format!("umap_mode: seurat\n{key}")).variable_features_for(width),
+            Some(5)
+        );
+        assert_eq!(
+            of(&format!("umap_mode: umap-learn\n{key}")).variable_features_for(width),
+            None
+        );
+        assert_eq!(of(key).variable_features_for(width), None);
+        assert_eq!(
+            of(&format!("umap_mode: seurat\nreducer_type: none\n{key}"))
+                .variable_features_for(width),
+            None
+        );
+        assert_eq!(
+            of("umap_mode: seurat\nselect_nb_of_most_variable_features: 15\n")
+                .variable_features_for(width),
+            Some(15),
+            "more than the ten columns, fewer than the twenty features"
+        );
+        assert_eq!(
+            of("umap_mode: seurat\nselect_nb_of_most_variable_features: 50\n")
+                .variable_features_for(width),
+            None,
+            "capped by the twenty features: every one"
+        );
+        assert_eq!(
+            of("umap_mode: seurat\nn_variable_features: 4\n").variable_features_for(width),
+            Some(4)
+        );
     }
 
     /// `CPU: max` changes Seurat's embedding, so it enters the fingerprint;

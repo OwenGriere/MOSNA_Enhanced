@@ -12,7 +12,9 @@ pub mod state;
 
 use std::collections::BTreeSet;
 
-pub use model::{Block, CalloutKind, Chapter, Citation, Language, ParameterRow, Section, Text};
+pub use model::{
+    Block, CalloutKind, Chapter, Citation, Language, ParameterOption, ParameterRow, Section, Text,
+};
 
 /// The whole manual.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,8 +55,7 @@ impl Documentation {
     /// Compared against what the Parameters panel offers, so that adding a
     /// setting without explaining it fails the test suite.
     ///
-    /// Scoped to the parameters chapter: any other chapter is free to use a
-    /// table for something that is not a setting.
+    /// Scoped to the parameters chapter.
     pub fn documented_parameters(&self) -> BTreeSet<&'static str> {
         self.chapters
             .iter()
@@ -62,7 +63,7 @@ impl Documentation {
             .flat_map(|chapter| chapter.sections.iter())
             .flat_map(|section| section.blocks.iter())
             .filter_map(|block| match block {
-                Block::Table { rows, .. } => Some(rows.iter().map(|row| row.name)),
+                Block::Parameters(rows) => Some(rows.iter().map(|row| row.name)),
                 _ => None,
             })
             .flatten()
@@ -119,13 +120,11 @@ fn section_matches(section: &Section, needle: &str, language: Language) -> bool 
         Block::List(items) => items
             .iter()
             .any(|item| item.get(language).to_lowercase().contains(needle)),
-        Block::Table { rows, .. } => rows.iter().any(|row| {
+        Block::Parameters(rows) => rows.iter().any(|row| {
             row.name.to_lowercase().contains(needle)
                 || row
-                    .description
-                    .get(language)
-                    .to_lowercase()
-                    .contains(needle)
+                    .texts(language)
+                    .any(|text| text.to_lowercase().contains(needle))
         }),
         Block::Code { lines, .. } => lines
             .iter()

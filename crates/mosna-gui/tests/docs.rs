@@ -37,13 +37,16 @@ fn collect_block(block: &Block, language: Language, into: &mut Vec<String>) {
         Block::Paragraph(text) | Block::Heading(text) => into.push(text.get(language).into()),
         Block::List(items) => into.extend(items.iter().map(|t| t.get(language).to_string())),
         Block::Callout { text, .. } => into.push(text.get(language).into()),
-        Block::Table { headers, rows } => {
-            into.extend(headers.iter().map(|t| t.get(language).to_string()));
-            // A row's name and type are deliberately the same in both
-            // languages — they are what the interface shows and what the
-            // configuration file contains — so they are not collected here.
-            // `every_documented_parameter_states_its_type` checks them instead.
-            into.extend(rows.iter().map(|row| row.description.get(language).into()));
+        Block::Parameters(rows) => {
+            // A card's name, type and values are deliberately the same in
+            // both languages — they are what the interface shows and what
+            // the configuration file contains — so they are not collected
+            // here. `every_documented_parameter_states_its_type` checks them.
+            for row in rows {
+                into.push(row.summary.get(language).into());
+                into.extend(row.options.iter().map(|o| o.text.get(language).to_string()));
+                into.extend(row.details.iter().map(|d| d.get(language).to_string()));
+            }
         }
         // The crate name is untranslated by design — it is what appears in
         // `Cargo.toml` — so only the reason is collected.
@@ -323,7 +326,7 @@ fn every_documented_parameter_states_its_type() {
     for chapter in &documentation().chapters {
         for section in &chapter.sections {
             for block in &section.blocks {
-                if let Block::Table { rows, .. } = block {
+                if let Block::Parameters(rows) = block {
                     for row in rows {
                         assert!(
                             !row.name.trim().is_empty() && !row.kind.trim().is_empty(),

@@ -2647,12 +2647,13 @@ fn a_run_without_a_sub_directory_writes_where_it_always_has() {
         .is_file());
 }
 
-/// `n_variable_features` keeps the most variable of the aggregated columns,
-/// as Seurat's `FindVariableFeatures(vst)` ranks them over the cohort: the
-/// NAS table then has two statistics for each of those alone, the selection is
-/// cached for the next run, and the statistics behind it are written out.
+/// `select_nb_of_most_variable_features`, in the Seurat mode, keeps the most
+/// variable of the NAS features — columns times statistics — as Seurat's
+/// `FindVariableFeatures(vst)` ranks them, before `ScaleData`: the NAS table
+/// itself keeps every feature, the statistics behind the selection are written
+/// beside the projection, and the next run reuses that projection.
 #[test]
-fn niche_analysis_aggregates_only_the_variable_columns() {
+fn niche_analysis_selects_the_variable_nas_features_for_seurat() {
     let workspace = Workspace::new(2, 100, &["A", "B"]);
     // Forty-three "genes": forty Poisson-like, three bursting far above their
     // mean. vst needs enough genes for its loess to see a trend: with a dozen,
@@ -2693,7 +2694,7 @@ fn niche_analysis_aggregates_only_the_variable_columns() {
         )
         .replacen(
             "    normalize: total\n",
-            "    normalize: total\n    n_variable_features: 3\n",
+            "    normalize: total\n    umap_mode: seurat\n    select_nb_of_most_variable_features: 3\n",
             1,
         );
     let configuration = RawConfig::from_yaml_str(&yaml).unwrap();
@@ -2708,46 +2709,51 @@ fn niche_analysis_aggregates_only_the_variable_columns() {
     let spoken = Spoken::default();
     niche_analysis(&configuration, workspace.root(), &spoken, &NoFigures).unwrap();
     assert!(
-        spoken.said("[PROCESS] Variable features (vst): keeping 3 of 43"),
+        spoken.said("[PROCESS] Variable features (vst): keeping 3 of 86 NAS features"),
         "{:?}",
         spoken.lines()
     );
 
+    // The aggregation is not touched: every gene, both statistics.
     let cache = workspace
         .root()
         .join("temp/intermediate_files/var_aggreg-1/var_aggreg_1.parquet");
     let table = read_table(&cache, Extension::Parquet).unwrap();
-    for name in ["g40", "g41", "g42"] {
-        assert!(
-            table.has_column(&format!("{name} mean")),
-            "{:?}",
-            table.column_names()
-        );
-        assert!(table.has_column(&format!("{name} std")));
-    }
-    assert!(!table.has_column("g0 mean"));
     assert_eq!(
         table.n_columns(),
-        3 * 2 + 2,
-        "three genes, two statistics, two ids"
+        43 * 2 + 2,
+        "forty-three genes, two statistics, two ids"
     );
 
-    let dir = workspace
-        .root()
-        .join("temp/intermediate_files/variable_features");
-    let csv = std::fs::read_dir(&dir)
-        .unwrap()
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .find(|p| p.extension().is_some_and(|x| x == "csv"))
-        .expect("the vst table is written");
+    fn find(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        for entry in std::fs::read_dir(dir).ok()?.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Some(found) = find(&path) {
+                    return Some(found);
+                }
+            } else if path.to_string_lossy().ends_with("variable_features.csv") {
+                return Some(path);
+            }
+        }
+        None
+    }
+    let csv = find(&workspace.root().join("temp/intermediate_files"))
+        .expect("the vst table is written beside the projection");
     let text = std::fs::read_to_string(csv).unwrap();
     assert!(text.starts_with("feature,mean,variance,variance_expected,variance_standardized,rank"));
-    assert_eq!(text.lines().count(), 44);
+    assert_eq!(text.lines().count(), 1 + 86, "one line per NAS feature");
+    let ranked = text
+        .lines()
+        .skip(1)
+        .filter(|line| !line.ends_with(','))
+        .count();
+    assert_eq!(ranked, 3);
 
     let again = Spoken::default();
     niche_analysis(&configuration, workspace.root(), &again, &NoFigures).unwrap();
     assert!(
-        again.said("Reusing the cached variable features"),
+        again.said("Reusing the cached projection"),
         "{:?}",
         again.lines()
     );
