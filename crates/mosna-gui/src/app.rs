@@ -157,6 +157,8 @@ pub struct MosnaApp {
     pub needs_working_dir: bool,
     /// A message the user must acknowledge.
     pub notice: Option<String>,
+    /// The memory check a niche analysis waits on, before it is queued.
+    pub memory_gate: Option<crate::model::memory::MemoryGate>,
 }
 
 impl MosnaApp {
@@ -202,6 +204,7 @@ impl MosnaApp {
             parameters_folded: false,
             screen: Screen::Main,
             sweep_gate: None,
+            memory_gate: None,
             sweep_form,
             sweep: None,
             comparing: false,
@@ -364,6 +367,38 @@ impl MosnaApp {
             );
         }
         self.advance_queue();
+    }
+
+    /// What a button asks for: a niche analysis is first shown an upper
+    /// estimate of the memory it will take, and queued only once the user
+    /// confirms it (see [`crate::model::memory`]); every other step is queued
+    /// at once.
+    pub fn request_start(&mut self, step: Step) {
+        if step != Step::NicheAnalysis {
+            self.start(step);
+            return;
+        }
+        let Some(working_dir) = self.working_dir().map(Path::to_path_buf) else {
+            self.notice = Some("Please choose a working directory first.".into());
+            return;
+        };
+        // The estimate reads the settings the run will read.
+        if let Err(error) = self.save_config() {
+            self.notice = Some(format!("Failed to save config:\n{error}"));
+            return;
+        }
+        self.memory_gate = Some(crate::model::memory::MemoryGate::start(
+            step,
+            for_a_run(&self.config),
+            working_dir,
+        ));
+    }
+
+    /// The memory check was confirmed: queue the run it was holding.
+    pub fn confirm_memory_gate(&mut self) {
+        if let Some(gate) = self.memory_gate.take() {
+            self.start(gate.step());
+        }
     }
 
     /// Write the configuration as it is now to a file of the job's own.
@@ -1111,6 +1146,90 @@ fn for_a_run(config: &RawConfig) -> RawConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every piece of text a frame draws.
+    fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => out.push(text.galley.text().to_string()),
+                egui::Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    /// The Niche Analysis button opens the memory check instead of queueing
+    /// the run; the check counts the cohort, the dialog shows the estimate,
+    /// and the run is queued only once it is confirmed.
+    #[test]
+    fn a_niche_analysis_waits_for_its_memory_check() {
+        let mut app = app();
+        let net_dir = app.working_dir().unwrap().join("temp/net_dir_mosna");
+        std::fs::create_dir_all(&net_dir).unwrap();
+        let table = mosna_io::Table::from_columns(vec![(
+            "Cluster".into(),
+            mosna_io::Table::string_array((0..1000).map(|i| if i % 3 == 0 { "A" } else { "B" })),
+        )])
+        .unwrap();
+        mosna_io::write::write_parquet::write_parquet(
+            &table,
+            net_dir.join("nodes_patient-1.parquet"),
+        )
+        .unwrap();
+
+        app.request_start(Step::NicheAnalysis);
+        assert!(app.memory_gate.is_some(), "the check opens");
+        assert_eq!(
+            app.queue.waiting(),
+            0,
+            "nothing is queued before it is confirmed"
+        );
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            app.memory_gate.as_mut().unwrap().poll();
+            if !matches!(
+                app.memory_gate,
+                Some(crate::model::memory::MemoryGate::Estimating { .. })
+            ) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the estimate never came"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        let ctx = egui::Context::default();
+        let mut drawn = Vec::new();
+        for _ in 0..2 {
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let ctx = ui.ctx().clone();
+                crate::panels::modals::show(&mut app, &ctx)
+            });
+            drawn = texts(&output.shapes);
+        }
+        let all = drawn.join("\n");
+        for expected in [
+            "Estimated peak memory: up to",
+            "1000 cells in 1 samples",
+            "Feature table and ids (held throughout)",
+            "Reduction: umap-learn",
+            "Launch",
+            "Cancel",
+        ] {
+            assert!(all.contains(expected), "`{expected}` missing from:\n{all}");
+        }
+
+        app.memory_gate = None; // Cancel
+        assert_eq!(app.queue.waiting(), 0);
+    }
 
     fn app() -> MosnaApp {
         let dir = tempfile::tempdir().unwrap();

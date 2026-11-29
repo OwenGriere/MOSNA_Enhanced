@@ -1089,9 +1089,6 @@ fn parameters() -> Chapter {
                             Row::new("Y coordinates column for niches", "string", T::new(
                                 "Y column used for that redraw.",
                                 "Colonne Y utilisée pour ce redessin.")),
-                            Row::new("CPU", "int", T::new(
-                                "How many cores to use.",
-                                "Nombre de coeurs à utiliser.")),
                         ],
                     },
                     Block::Heading(T::new(
@@ -1121,6 +1118,29 @@ fn parameters() -> Chapter {
                             Row::new("stat_names", "list", T::new(
                                 "Names given to those statistics in the output columns.",
                                 "Noms donnés à ces statistiques dans les colonnes produites.")),
+                            Row::new("n_variable_features", "int or empty", T::new(
+                                "How many of the aggregated columns are kept before the NAS \
+                                 statistics are taken, ranked as Seurat's FindVariableFeatures \
+                                 (vst) ranks them over the whole cohort: the mean and variance \
+                                 of every column, a loess of log variance on log mean (span \
+                                 0.3), then the variance of the values standardised by that \
+                                 trend and clipped at the square root of the number of cells. \
+                                 Empty keeps every column (the default); Seurat's own default \
+                                 is 2000. Meant for counts, as vst is. Ignored when a single \
+                                 categorical column is aggregated. The selection and its \
+                                 statistics are written under \
+                                 temp/intermediate_files/variable_features.",
+                                "Nombre de colonnes agrégées gardées avant le calcul des \
+                                 statistiques NAS, classées comme le fait FindVariableFeatures \
+                                 (vst) de Seurat sur toute la cohorte : moyenne et variance de \
+                                 chaque colonne, loess du log de la variance sur le log de la \
+                                 moyenne (span 0.3), puis variance des valeurs standardisées par \
+                                 cette tendance et plafonnées à la racine du nombre de cellules. \
+                                 Vide garde toutes les colonnes (par défaut) ; le défaut de \
+                                 Seurat est 2000. Prévu pour des comptes, comme vst. Ignoré \
+                                 quand une seule colonne catégorielle est agrégée. La sélection \
+                                 et ses statistiques sont écrites sous \
+                                 temp/intermediate_files/variable_features.")),
                             Row::new("reducer_type", "string", T::new(
                                 "Dimensionality reduction applied before clustering: umap, or \
                                  none to cluster the aggregated features directly. With none, \
@@ -1147,20 +1167,72 @@ fn parameters() -> Chapter {
                                  tighter groups.",
                                 "À quel point les points peuvent se tasser dans la projection. \
                                  Plus petit donne des groupes plus serrés.")),
-                            Row::new("init", "string", T::new(
-                                "Starting layout of UMAP: pca (default), the leading principal \
-                                 components of the features; or spectral, the eigenvectors of \
-                                 the normalised Laplacian of the UMAP graph, which is \
-                                 umap-learn's own default and takes longer to compute. \
-                                 Optional: a configuration without it runs with pca. Ignored \
-                                 when reducer_type is none.",
-                                "Disposition de départ d'UMAP : pca (par défaut), les \
-                                 premières composantes principales des caractéristiques ; ou \
-                                 spectral, les vecteurs propres du laplacien normalisé du \
-                                 graphe d'UMAP, qui est le défaut de umap-learn et prend plus \
-                                 de temps à calculer. Facultatif : une configuration sans \
-                                 cette clé tourne avec pca. Ignoré quand reducer_type vaut \
-                                 none.")),
+                            Row::new("umap_mode", "string", T::new(
+                                "Which UMAP implementation is reproduced. umap-learn \
+                                 (default): Python's umap-learn on the features themselves, \
+                                 starting from the spectral layout, its own default. seurat: \
+                                 R Seurat's chain — ScaleData (centre, scale, clip at 10), \
+                                 PCA, then RunUMAP with uwot on the first n_pcs components: \
+                                 Annoy neighbours, ported as RAnnoy (exact below 4096 cells for euclidean), \
+                                 spectral start or scaled PCA when the graph is disconnected, \
+                                 uwot's gradient descent, result centred. Choosing a mode in \
+                                 the interface fills n_neighbors, metric and min_dist with \
+                                 that implementation's defaults: 15, euclidean, 0.1 for \
+                                 umap-learn; 30, cosine, 0.3 for Seurat. Optional: a \
+                                 configuration without it runs with umap-learn. The former \
+                                 init key is ignored. Ignored when reducer_type is none.",
+                                "Implémentation d'UMAP reproduite. umap-learn (par défaut) : \
+                                 umap-learn de Python sur les caractéristiques elles-mêmes, \
+                                 avec la disposition spectrale de départ, son propre défaut. \
+                                 seurat : la chaîne de Seurat sous R — ScaleData (centrage, \
+                                 réduction, plafond à 10), ACP, puis RunUMAP avec uwot sur les \
+                                 n_pcs premières composantes : voisins par Annoy, porté sous le nom RAnnoy (exacts sous \
+                                 4096 cellules en euclidien), départ spectral ou ACP réduite \
+                                 quand le graphe n'est pas connexe, descente de gradient \
+                                 d'uwot, résultat centré. Choisir un mode dans l'interface \
+                                 remplit n_neighbors, metric et min_dist avec les défauts de \
+                                 cette implémentation : 15, euclidean, 0.1 pour umap-learn ; \
+                                 30, cosine, 0.3 pour Seurat. Facultatif : une configuration \
+                                 sans cette clé tourne avec umap-learn. L'ancienne clé init \
+                                 est ignorée. Ignoré quand reducer_type vaut none.")),
+                            Row::new("CPU", "int or max", T::new(
+                                "Threads the reduction runs on: a number from 1 up to the \
+                                 cores of the machine (the default), or max. With a number \
+                                 the embedding does not depend on it, only the time does: \
+                                 umap-learn parallelises the neighbour search and the \
+                                 gradient descent; seurat parallelises ScaleData, the PCA, \
+                                 RAnnoy and the fuzzy graph, and keeps uwot's gradient \
+                                 descent on one thread, its default. max takes every core \
+                                 and, in seurat mode, runs that descent on them too, as uwot \
+                                 does with n_sgd_threads > 1: faster, but the embedding then \
+                                 changes from run to run, and such runs are kept apart from \
+                                 the others. The run log says how many CPU were used. \
+                                 Optional: without it the former section-level CPU, then \
+                                 every core, is used. Ignored when reducer_type is none.",
+                                "Nombre de threads de la réduction : un nombre de 1 au \
+                                 nombre de coeurs de la machine (par défaut), ou max. Avec un \
+                                 nombre, le plongement n'en dépend pas, seul le temps \
+                                 change : umap-learn parallélise la recherche des voisins et \
+                                 la descente de gradient ; seurat parallélise ScaleData, \
+                                 l'ACP, RAnnoy et le graphe flou, et garde la descente de \
+                                 gradient d'uwot sur un thread, son défaut. max prend tous \
+                                 les coeurs et, en mode seurat, y fait aussi tourner cette \
+                                 descente, comme uwot avec n_sgd_threads > 1 : plus rapide, \
+                                 mais le plongement change alors d'un run à l'autre, et ces \
+                                 runs sont rangés à part. Le journal du run indique combien \
+                                 de CPU ont été utilisés. Facultatif : sans lui, l'ancien CPU \
+                                 de la section, puis tous les coeurs, sont utilisés. Ignoré \
+                                 quand reducer_type vaut none.")),
+                            Row::new("n_pcs", "int", T::new(
+                                "Seurat mode only: the number of principal components UMAP is \
+                                 run on, RunUMAP's dims = 1:n_pcs (default 30). Capped at 50 \
+                                 and at the number of features minus one, as RunPCA computes \
+                                 no more. Ignored in umap-learn mode.",
+                                "Mode seurat uniquement : nombre de composantes principales \
+                                 sur lesquelles tourne UMAP, le dims = 1:n_pcs de RunUMAP \
+                                 (30 par défaut). Plafonné à 50 et au nombre de \
+                                 caractéristiques moins un, RunPCA n'en calculant pas plus. \
+                                 Ignoré en mode umap-learn.")),
                             Row::new("dim_clust", "int", T::new(
                                 "Number of dimensions kept after reduction, for clustering.",
                                 "Nombre de dimensions conservées après réduction, pour le \

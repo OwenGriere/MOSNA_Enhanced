@@ -77,6 +77,11 @@ pub fn tysserand_network(
     progress.info("[INFO] Files are well builded");
 
     let workers = verif_cpu(settings.cpu, total);
+    progress.info(&format!(
+        "[INFO] Tysserand: {workers} CPU used (CPU: {}; {} cores on this machine; capped by its {total} samples)",
+        settings.cpu,
+        crate::verif_cpu::available_cores(),
+    ));
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(workers)
         .build()

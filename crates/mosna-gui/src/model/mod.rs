@@ -5,6 +5,7 @@ pub mod field;
 pub mod flow;
 pub mod form;
 pub mod log;
+pub mod memory;
 pub mod network;
 pub mod queue;
 pub mod runner;

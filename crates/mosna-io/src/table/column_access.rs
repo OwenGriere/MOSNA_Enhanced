@@ -38,6 +38,35 @@ impl Table {
             .collect())
     }
 
+    /// Read a column as `f32` into `out`, casting when needed; nulls become
+    /// `NaN`. `out` must be as long as the column.
+    ///
+    /// Writes in place rather than returning a vector, so a caller filling a
+    /// large row-major matrix column by column never holds a second copy of
+    /// a column on top of the one Arrow already has.
+    pub fn f32_column_into(&self, name: &str, mut out: impl FnMut(usize, f32)) -> Result<()> {
+        let array = self.require_column(name)?;
+        let casted =
+            arrow_cast::cast(array, &DataType::Float32).map_err(|_| IoError::ColumnType {
+                path: self.origin().to_path_buf(),
+                column: name.to_string(),
+                expected: "float",
+                found: format!("{:?}", array.data_type()),
+            })?;
+        let values: &arrow_array::Float32Array = casted.as_primitive();
+        for i in 0..values.len() {
+            out(
+                i,
+                if values.is_null(i) {
+                    f32::NAN
+                } else {
+                    values.value(i)
+                },
+            );
+        }
+        Ok(())
+    }
+
     /// Read a column as `usize`, rejecting negative and non-integral values.
     ///
     /// Used for edge endpoints, where a bad value would index out of bounds.

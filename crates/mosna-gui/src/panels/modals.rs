@@ -20,6 +20,12 @@ pub fn show(app: &mut MosnaApp, ctx: &egui::Context) {
         return;
     }
 
+    // Before a niche analysis is queued: how much memory it will take.
+    if app.memory_gate.is_some() {
+        memory_gate(app, ctx);
+        return;
+    }
+
     // Before the sensitivity screen opens: the settings every run of a grid
     // will share, and what is missing from them.
     if app.sweep_gate.is_some() {
@@ -185,4 +191,172 @@ fn setting(ui: &mut egui::Ui, name: &str, value: &crate::model::sweep::SettingVa
                 });
         },
     );
+}
+
+/// The memory a niche analysis will need, to be confirmed before it is queued.
+///
+/// # Why it asks
+///
+/// A cohort of millions of cells over thousands of columns can need more memory
+/// than the machine has, and a run that runs out is not an error message: it is
+/// a machine that swaps until it is unusable, or a process the system kills
+/// half-way. The settings that decide it — the number of variable features, the
+/// mode, the neighbours — are on this screen, so this is where to say so.
+fn memory_gate(app: &mut MosnaApp, ctx: &egui::Context) {
+    use crate::model::memory::MemoryGate;
+    use mosna_core::memory::human;
+
+    if let Some(gate) = &mut app.memory_gate {
+        gate.poll();
+    }
+    let mut cancel = false;
+    let mut launch = false;
+
+    egui::Window::new("Niche Analysis — memory")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            let Some(gate) = &app.memory_gate else { return };
+            match gate {
+                MemoryGate::Estimating { .. } => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(egui::RichText::new("Counting the cohort…").color(theme::TEXT));
+                    });
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                }
+                MemoryGate::Failed { error, .. } => {
+                    ui.label(
+                        egui::RichText::new("The memory could not be estimated:")
+                            .color(theme::LOG_WARNING)
+                            .strong(),
+                    );
+                    ui.label(egui::RichText::new(error).color(theme::TEXT));
+                }
+                MemoryGate::Ready { report, .. } => {
+                    let estimate = &report.estimate;
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Estimated peak memory: up to {}",
+                            human(estimate.upper_bound)
+                        ))
+                        .color(theme::TEXT)
+                        .size(theme::size::HEADING)
+                        .strong(),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} cells in {} samples. An upper estimate: the largest phase, \
+                             +25 % and the process itself.",
+                            report.cells, report.samples
+                        ))
+                        .color(theme::TEXT_MUTED),
+                    );
+                    if let Some(note) = &report.note {
+                        ui.label(egui::RichText::new(note).color(theme::TEXT_MUTED));
+                    }
+                    for mode in &estimate.modes {
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} — {} cells × {} feature columns",
+                                mode.name, mode.cells, mode.feature_columns
+                            ))
+                            .color(theme::TEXT)
+                            .strong(),
+                        );
+                        let peak = mode.peak().label.clone();
+                        egui::Grid::new(format!("memory_{}", mode.name))
+                            .striped(true)
+                            .spacing(egui::vec2(14.0, 3.0))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new("Feature table and ids (held throughout)")
+                                        .color(theme::TEXT_MUTED),
+                                );
+                                ui.label(
+                                    egui::RichText::new(human(mode.resident)).color(theme::TEXT),
+                                );
+                                ui.end_row();
+                                for phase in &mode.phases {
+                                    let text = egui::RichText::new(&phase.label);
+                                    let text = if phase.label == peak {
+                                        text.color(theme::TEXT).strong()
+                                    } else {
+                                        text.color(theme::TEXT_MUTED)
+                                    };
+                                    ui.label(text);
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "+{} → {}",
+                                            human(phase.transient),
+                                            human(phase.total)
+                                        ))
+                                        .color(theme::TEXT),
+                                    );
+                                    ui.end_row();
+                                }
+                            });
+                    }
+                    ui.add_space(8.0);
+                    match report.system {
+                        Some((available, total)) => {
+                            let line = format!(
+                                "This machine: {} available of {}.",
+                                human(available),
+                                human(total)
+                            );
+                            if report.exceeds_available() {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{line} The run may not fit: lower n_variable_features, \
+                                         or run it on a larger machine."
+                                    ))
+                                    .color(theme::LOG_WARNING)
+                                    .strong(),
+                                );
+                            } else {
+                                ui.label(egui::RichText::new(line).color(theme::TEXT_MUTED));
+                            }
+                        }
+                        None => {
+                            ui.label(
+                                egui::RichText::new(
+                                    "This machine does not report its free memory.",
+                                )
+                                .color(theme::TEXT_MUTED),
+                            );
+                        }
+                    }
+                }
+            }
+
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+                let ready = !matches!(gate, MemoryGate::Estimating { .. });
+                let go = egui::Button::new(
+                    egui::RichText::new("Launch")
+                        .color(theme::TEXT_INVERSE)
+                        .strong(),
+                )
+                .fill(theme::ACCENT);
+                if ui
+                    .add_enabled(ready, go)
+                    .on_disabled_hover_text("Still counting the cohort")
+                    .clicked()
+                {
+                    launch = true;
+                }
+            });
+        });
+
+    if cancel {
+        app.memory_gate = None;
+    } else if launch {
+        app.confirm_memory_gate();
+    }
 }

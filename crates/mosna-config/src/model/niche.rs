@@ -4,7 +4,7 @@ use serde_yaml::Value;
 
 use crate::error::Result;
 use crate::model::assortativity::NetworkDirectory;
-use crate::model::niche_params::NicheParams;
+use crate::model::niche_params::{Cpu, NicheParams};
 use crate::model::raw::RawConfig;
 use crate::section;
 use crate::value::{
@@ -109,8 +109,8 @@ impl NicheAnalysisConfig {
             x_column: get_opt_str(s, "X coordinates column for niches"),
             y_column: get_opt_str(s, "Y coordinates column for niches"),
             cpu: get_int_or(s, "CPU", 1).max(1) as usize,
-            aggregated: NicheParams::from_value(aggregated),
-            per_sample: NicheParams::from_value(per_sample),
+            aggregated: with_section_cpu(NicheParams::from_value(aggregated), s),
+            per_sample: with_section_cpu(NicheParams::from_value(per_sample), s),
         })
     }
 
@@ -126,4 +126,13 @@ impl NicheAnalysisConfig {
     pub fn should_plot_network(&self) -> bool {
         self.plot_network && self.x_column.is_some() && self.y_column.is_some()
     }
+}
+
+/// A sub-section without its own `CPU` takes the one a configuration written
+/// before the key moved into the reduction box still carries at section level.
+fn with_section_cpu(mut params: NicheParams, section: &Value) -> NicheParams {
+    if params.cpu.is_none() {
+        params.cpu = section.get("CPU").and_then(Cpu::from_value);
+    }
+    params
 }

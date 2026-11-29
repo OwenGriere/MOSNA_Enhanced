@@ -110,6 +110,30 @@ pub fn spectral_layout(
     )
 }
 
+/// How many connected components the graph `edges` on `n_rows` points has —
+/// uwot's `connected_components(V)`, which decides whether its spectral start
+/// can be used at all.
+pub fn count_components(n_rows: usize, edges: &[(usize, usize, Scalar)]) -> usize {
+    connected_components(&Adjacency::new(n_rows, edges)).1
+}
+
+/// The `dim` eigenvectors of the normalised Laplacian of a *connected* graph
+/// after the trivial one, row-major `n_rows x dim`, smallest eigenvalue first —
+/// uwot's `rspectra_normalized_laplacian_init` followed by `sort_eigenvectors`.
+///
+/// `None` when the solver produced nothing usable, where uwot falls back to a
+/// random start.
+pub fn normalized_laplacian_layout(
+    n_rows: usize,
+    edges: &[(usize, usize, Scalar)],
+    dim: usize,
+    seed: u64,
+) -> Option<Vec<f64>> {
+    let adjacency = Adjacency::new(n_rows, edges);
+    let nodes: Vec<usize> = (0..n_rows).collect();
+    laplacian_eigenmap(&adjacency, &nodes, dim, seed)
+}
+
 /// `multi_component_layout`: each component on its own, placed by the
 /// embedding of the components themselves.
 #[allow(clippy::too_many_arguments)]

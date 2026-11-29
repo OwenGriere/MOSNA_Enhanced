@@ -169,6 +169,25 @@ pub fn write_table(path: &Path, source: &str, table: &Table) -> Result<()> {
     Ok(())
 }
 
+/// Write the feature table for the next run, batch by batch, recording what
+/// it was computed from — the cohort table is the one thing too large to copy
+/// into a whole-file Arrow table first.
+pub fn write_features(
+    path: &Path,
+    source: &str,
+    features: &mosna_core::nas::spatial_omic_features::VarAggreg,
+    patient_column: &str,
+    sample_column: Option<&str>,
+) -> Result<()> {
+    features.write_parquet_cache(
+        path,
+        &[(SOURCE_KEY.to_string(), source.to_string())],
+        patient_column,
+        sample_column,
+    )?;
+    Ok(())
+}
+
 /// Write a projection for the next run, recording what it was computed from.
 pub fn write_matrix(path: &Path, source: &str, values: &[f64], width: usize) -> Result<()> {
     let n_rows = values.len().checked_div(width).unwrap_or(0);

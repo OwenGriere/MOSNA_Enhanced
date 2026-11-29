@@ -44,7 +44,7 @@ pub fn fixed_options(key: &str) -> Option<&'static [&'static str]> {
         "clusterer_type" => mosna_config::model::niche_params::IMPLEMENTED_CLUSTERERS,
         "order" => &["1", "2"],
         "metric" => &["manhattan", "euclidean", "cosine"],
-        "init" => mosna_config::model::niche_params::IMPLEMENTED_UMAP_INITS,
+        "umap_mode" => mosna_config::model::niche_params::IMPLEMENTED_UMAP_MODES,
         "Edges method" => &["delaunay", "knn"],
         "stat_funcs" => &["np.mean,np.std", "np.mean"],
         "normalize" => &["total", "niche", "obs", "clr", "niche&obs", "all"],
@@ -63,9 +63,11 @@ pub fn tooltip(key: &str) -> Option<&'static str> {
         "metric" => "Distance metric the reducer compares observations with: euclidean, manhattan or cosine.\nUnused when reducer_type is none.",
         "normalize" => "Normalization applied to niche features before the model:\ntotal, niche, obs, clr, niche&obs, all.",
         "reducer_type" => "Dimensionality reduction applied before clustering.\numap: project the features first. none: cluster the aggregated features directly, which greys out the settings below.",
-        "n_neighbors" => "Number of neighbors used to build the local graph structure (UMAP / KNN).\nAlso caps k_cluster, so it still applies without a reduction.",
+        "n_variable_features" => "How many of the aggregated columns to keep, ranked as Seurat's FindVariableFeatures (vst) ranks them over the whole cohort: the columns whose variance most exceeds what their mean predicts.\nEmpty: every column (the default). Seurat's own default is 2000.\nMeant for counts, like vst. Ignored when a single categorical column is aggregated (one-hot phenotypes).\nThe selection and its statistics are written under temp/intermediate_files/variable_features.",
+        "n_neighbors" => "Number of neighbors used to build the local graph structure (UMAP / KNN).\nAlso caps k_cluster, so without a reduction it still applies to leiden (unused with gmm or spectral).",
         "min_dist" => "UMAP parameter: how tightly points can cluster in reduced space.\nSmaller = tighter groups. Unused when reducer_type is none.",
-        "init" => "UMAP starting layout.\npca (default): the leading principal components of the features.\nspectral: the eigenvectors of the normalised Laplacian of the UMAP graph — umap-learn's own default; slower to compute.\nUnused when reducer_type is none.",
+        "umap_mode" => "Which UMAP implementation is reproduced.\numap-learn (default): Python's umap-learn on the features themselves, spectral start.\nseurat: R Seurat — ScaleData, PCA, then RunUMAP with uwot (Annoy neighbours, ported in Rust as RAnnoy; spectral start) on the first n_pcs components.\nChoosing a mode fills n_neighbors, metric and min_dist with its own defaults (15 / euclidean / 0.1, or 30 / cosine / 0.3); they stay editable.\nUnused when reducer_type is none.",
+        "n_pcs" => "Seurat mode: number of principal components UMAP is run on (RunUMAP dims = 1:n_pcs).\nAt most 50, and at most the number of features minus one.\nUnused in umap-learn mode and when reducer_type is none.",
         "dim_clust" => "Number of dimensions kept after reduction, used for clustering.\nUnused when reducer_type is none.",
         "k_cluster" => "Neighbors used during the clustering graph construction step.",
         "n_clusters" => "Number of clusters to produce (gmm, spectral).",
@@ -82,6 +84,13 @@ pub fn tooltip(key: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+/// The last option of the `CPU` drop-down.
+pub const THREADS_MAX: &str = "max";
+
+/// The hover text of the Reduction box's `CPU`, which says more than the
+/// other sections' `CPU` does.
+const REDUCTION_CPU_TOOLTIP: &str = "Threads the reduction runs on, up to the cores of this machine (the default), or max.\nA number: the embedding is the same whatever it is, only the time changes.\n  umap-learn: the neighbour search and the gradient descent are parallel.\n  seurat: ScaleData, PCA, RAnnoy and the fuzzy graph are parallel; uwot's gradient descent stays on one thread, its default.\nmax: every core, and in seurat mode uwot's gradient descent runs on them too (n_sgd_threads > 1) — faster, but the embedding then changes from run to run.\nThe run log says how many CPU were used.\nUnused when reducer_type is none.";
 
 /// The kind of editor a key gets.
 #[derive(Debug, Clone, PartialEq)]
@@ -169,6 +178,36 @@ impl Field {
             key: key.to_string(),
             kind,
             tooltip: tooltip(key),
+            enabled: true,
+        }
+    }
+
+    /// A drop-down of thread counts, `1` to `cores`, then `max`, on `value`.
+    ///
+    /// A number is clamped into that range, so a configuration written on a
+    /// larger machine opens on every core of this one rather than on an
+    /// option that is not there; nothing at all opens on `cores` too, the
+    /// default. `max` is its own option, not a synonym for `cores`: it also
+    /// makes the Seurat mode's gradient descent parallel.
+    pub fn thread_count(key: &str, value: &Value, cores: usize) -> Self {
+        let cores = cores.max(1);
+        let is_max = value
+            .as_str()
+            .is_some_and(|t| t.trim().eq_ignore_ascii_case(THREADS_MAX));
+        let selected = if is_max {
+            cores
+        } else {
+            value
+                .as_i64()
+                .map_or(cores, |n| (n.max(1) as usize).min(cores))
+                - 1
+        };
+        let mut options: Vec<String> = (1..=cores).map(|n| n.to_string()).collect();
+        options.push(THREADS_MAX.to_string());
+        Self {
+            key: key.to_string(),
+            kind: FieldKind::Choice { options, selected },
+            tooltip: Some(REDUCTION_CPU_TOOLTIP),
             enabled: true,
         }
     }
@@ -362,6 +401,31 @@ fn parse_text(key: &str, raw: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_thread_count_is_offered_up_to_the_cores_and_written_as_an_integer() {
+        let field = Field::thread_count("CPU", &Value::from(3), 8);
+        let FieldKind::Choice { options, .. } = &field.kind else {
+            panic!("not a choice")
+        };
+        assert_eq!(options.len(), 9);
+        assert_eq!(options.last().map(String::as_str), Some("max"));
+        assert_eq!(field.value(), Value::from(3));
+        // `max` stays `max`, a string the validation accepts.
+        assert_eq!(
+            Field::thread_count("CPU", &Value::from("max"), 4).value(),
+            Value::from("max")
+        );
+        // More than the machine has: every core of this one.
+        assert_eq!(
+            Field::thread_count("CPU", &Value::from(64), 8).value(),
+            Value::from(8)
+        );
+        assert_eq!(
+            Field::thread_count("CPU", &Value::Null, 4).value(),
+            Value::from(4)
+        );
+    }
 
     #[test]
     fn a_boolean_starts_on_its_current_state() {

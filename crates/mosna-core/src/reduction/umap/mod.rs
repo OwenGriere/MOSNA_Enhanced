@@ -1,7 +1,10 @@
 //! UMAP — Uniform Manifold Approximation and Projection.
 //!
-//! Replaces the `umap-learn` call in `mosna/clustering.py::get_reducer`. The
-//! method has four stages:
+//! Two flavours, chosen by [`Flavor`]: umap-learn, which replaces the call in
+//! `mosna/clustering.py::get_reducer` and is described below, and Seurat's
+//! `RunUMAP` through uwot, which has its own module, [`mod@seurat`].
+//!
+//! The umap-learn flavour has four stages:
 //!
 //! 1. [`fn@umap_neighbours`] — the `k` nearest neighbours of every point:
 //!    [`fn@knn_graph`] computes them exactly while the input is small, and
@@ -28,6 +31,8 @@ pub mod knn_graph;
 pub mod metric;
 pub mod nn_descent;
 pub mod optimize_layout;
+pub mod rannoy;
+pub mod seurat;
 pub mod smooth_knn_dist;
 pub mod spectral_layout;
 
@@ -47,22 +52,21 @@ use rand_distr::{Distribution, Normal};
 
 use crate::error::{CoreError, Result};
 
-/// How the layout optimisation is started — the configuration's `init`.
+/// Which implementation of UMAP a run reproduces — the configuration's
+/// `umap_mode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Init {
-    /// The leading principal components of the data — umap-learn's
-    /// `init='pca'`, and the default here.
+pub enum Flavor {
+    /// umap-learn 0.5.12 as `mosna/clustering.py::get_reducer` calls it, with
+    /// its own default start, `init='spectral'`, on the features themselves.
     #[default]
-    Pca,
-    /// The eigenvectors of the normalised Laplacian of the fuzzy graph —
-    /// umap-learn's `init='spectral'`, its own default. See
-    /// [`fn@spectral_layout`].
-    Spectral,
+    UmapLearn,
+    /// Seurat's `ScaleData` → `RunPCA` → `RunUMAP` with uwot, on the first
+    /// `n_pcs` principal components. See [`mod@seurat`].
+    Seurat,
 }
 
-/// Standard deviation of the noise `noisy_scale_coords` adds to a PCA or
-/// spectral start: it separates points the start puts exactly on top of one
-/// another — identical NAS rows, which PCA maps to identical coordinates.
+/// Standard deviation of the noise `noisy_scale_coords` adds to the spectral
+/// start: it separates points the start puts exactly on top of one another.
 const INIT_NOISE: f64 = 1e-4;
 
 /// The arithmetic the reduction runs in.
@@ -120,8 +124,17 @@ pub struct UmapParams {
     pub repulsion_strength: f64,
     /// Number of neighbours guaranteed a full-strength connection.
     pub local_connectivity: f64,
-    /// Starting layout: principal components (the default) or random.
-    pub init: Init,
+    /// Which implementation is reproduced.
+    pub flavor: Flavor,
+    /// Principal components the Seurat flavour reduces — `RunUMAP(dims =
+    /// 1:n_pcs)`, clamped to what `RunPCA` computes. Unused by umap-learn.
+    pub n_pcs: usize,
+    /// Run the Seurat flavour's gradient descent on every thread of the pool,
+    /// as uwot does with `n_sgd_threads > 1`: concurrent updates of a shared
+    /// layout, so the embedding is no longer reproducible from run to run.
+    /// Off, it stays on one thread, uwot's default. Unused by umap-learn,
+    /// whose descent is parallel and reproducible anyway.
+    pub parallel_sgd: bool,
     pub seed: u64,
 }
 
@@ -138,7 +151,9 @@ impl Default for UmapParams {
             negative_sample_rate: 5,
             repulsion_strength: 1.0,
             local_connectivity: 1.0,
-            init: Init::Pca,
+            flavor: Flavor::UmapLearn,
+            n_pcs: 30,
+            parallel_sgd: false,
             seed: 42,
         }
     }
@@ -146,7 +161,7 @@ impl Default for UmapParams {
 
 impl UmapParams {
     /// Layout iterations for a dataset of `n_rows` points.
-    fn epochs(&self, n_rows: usize) -> usize {
+    pub(crate) fn epochs(&self, n_rows: usize) -> usize {
         if self.n_epochs > 0 {
             self.n_epochs
         } else if n_rows <= 10_000 {
@@ -188,13 +203,20 @@ pub fn umap(
         ));
     }
 
-    // The PCA start needs no graph, and is also the answer below three points.
-    let pca = init_layout(data, n_rows, n_features, params.n_components, params.seed);
-
-    // Below three points there is no neighbourhood structure to model, and the
-    // initial layout is already the answer.
+    // Below three points there is no neighbourhood structure to model: the
+    // leading principal components are the answer, whichever the flavour.
     if n_rows < 3 {
-        return Ok(pca);
+        return Ok(init_layout(
+            data,
+            n_rows,
+            n_features,
+            params.n_components,
+            params.seed,
+        ));
+    }
+
+    if params.flavor == Flavor::Seurat {
+        return Ok(seurat::umap_seurat(data, n_rows, n_features, params));
     }
 
     // `n_neighbors` counts the point itself, as umap-learn's neighbour lists
@@ -205,33 +227,24 @@ pub fn umap(
     let edges = fuzzy_simplicial_set(&graph, n_rows, params.local_connectivity as Scalar);
     let n_epochs = params.epochs(n_rows);
 
-    let mut embedding = match params.init {
-        Init::Pca => {
-            // `init_layout` has already scaled it so its largest coordinate
-            // is 10; the noise is the rest of `noisy_scale_coords`.
-            let layout: Vec<f64> = pca.iter().map(|&v| v as f64).collect();
-            noisy_scale_coords(layout, params.seed)
-        }
-        Init::Spectral => {
-            // `graph.data[graph.data < graph.data.max() / n_epochs] = 0`: the
-            // edges too weak to be sampled once are gone before umap-learn
-            // initialises, so they do not join components either.
-            let max_weight = edges.iter().map(|e| e.2).fold(0.0 as Scalar, Scalar::max);
-            let floor = max_weight / n_epochs.max(1) as Scalar;
-            let pruned: Vec<(usize, usize, Scalar)> =
-                edges.iter().copied().filter(|e| e.2 >= floor).collect();
-            let layout = spectral_layout(
-                data,
-                n_rows,
-                n_features,
-                &pruned,
-                params.n_components,
-                params.metric,
-                params.seed,
-            );
-            noisy_scale_coords(layout, params.seed)
-        }
-    };
+    // umap-learn's `init='spectral'`. `graph.data[graph.data <
+    // graph.data.max() / n_epochs] = 0`: the edges too weak to be sampled once
+    // are gone before umap-learn initialises, so they do not join components
+    // either.
+    let max_weight = edges.iter().map(|e| e.2).fold(0.0 as Scalar, Scalar::max);
+    let floor = max_weight / n_epochs.max(1) as Scalar;
+    let pruned: Vec<(usize, usize, Scalar)> =
+        edges.iter().copied().filter(|e| e.2 >= floor).collect();
+    let layout = spectral_layout(
+        data,
+        n_rows,
+        n_features,
+        &pruned,
+        params.n_components,
+        params.metric,
+        params.seed,
+    );
+    let mut embedding = noisy_scale_coords(layout, params.seed);
     rescale_to_ten(&mut embedding, n_rows, params.n_components);
 
     // Fitted in `f64`, as `scipy.optimize.curve_fit` is, and applied in single
@@ -329,6 +342,105 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(explicit.epochs(50_000), 37);
+    }
+
+    /// Two blobs far apart in eight features, the second shifted on every axis.
+    fn two_blobs(per_blob: usize) -> Vec<Scalar> {
+        let mut rng = ChaCha8Rng::seed_from_u64(5);
+        let noise = Normal::new(0.0, 0.3).unwrap();
+        (0..2 * per_blob)
+            .flat_map(|i| {
+                let shift = if i < per_blob { 0.0 } else { 6.0 };
+                (0..8)
+                    .map(|f| shift * (1.0 + f as f64 / 8.0) + noise.sample(&mut rng))
+                    .collect::<Vec<_>>()
+            })
+            .map(|v| v as Scalar)
+            .collect()
+    }
+
+    fn mean_of(embedding: &[Scalar], rows: std::ops::Range<usize>) -> [f64; 2] {
+        let n = rows.len() as f64;
+        let mut m = [0.0; 2];
+        for i in rows {
+            m[0] += embedding[i * 2] as f64 / n;
+            m[1] += embedding[i * 2 + 1] as f64 / n;
+        }
+        m
+    }
+
+    #[test]
+    fn both_flavours_keep_two_blobs_apart_and_seurat_centres_the_result() {
+        let per_blob = 150;
+        let data = two_blobs(per_blob);
+        for metric in [Metric::Euclidean, Metric::Cosine] {
+            for flavor in [Flavor::UmapLearn, Flavor::Seurat] {
+                let params = UmapParams {
+                    flavor,
+                    metric,
+                    n_neighbors: 30,
+                    min_dist: 0.3,
+                    n_epochs: 100,
+                    ..Default::default()
+                };
+                let embedding = umap(&data, 2 * per_blob, 8, &params).unwrap();
+                assert!(embedding.iter().all(|v| v.is_finite()));
+                let (a, b) = (
+                    mean_of(&embedding, 0..per_blob),
+                    mean_of(&embedding, per_blob..2 * per_blob),
+                );
+                let gap = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
+                assert!(gap > 2.0, "{flavor:?} {metric:?}: blobs only {gap} apart");
+
+                if flavor == Flavor::Seurat {
+                    let centre = mean_of(&embedding, 0..2 * per_blob);
+                    assert!(centre[0].abs() < 1e-3 && centre[1].abs() < 1e-3);
+                    let again = umap(&data, 2 * per_blob, 8, &params).unwrap();
+                    assert_eq!(embedding, again, "the Seurat flavour is deterministic");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_seurat_flavour_runs_through_annoy_above_the_exact_threshold() {
+        // 4096 rows and more go to Annoy even for the Euclidean metric.
+        let per_blob = 2100;
+        let data = two_blobs(per_blob);
+        let params = UmapParams {
+            flavor: Flavor::Seurat,
+            n_neighbors: 15,
+            n_epochs: 30,
+            n_pcs: 5,
+            ..Default::default()
+        };
+        let embedding = umap(&data, 2 * per_blob, 8, &params).unwrap();
+        let (a, b) = (
+            mean_of(&embedding, 0..per_blob),
+            mean_of(&embedding, per_blob..2 * per_blob),
+        );
+        assert!(((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt() > 2.0);
+    }
+
+    /// Both modes, end to end: the thread count changes the time alone.
+    #[test]
+    fn neither_flavour_depends_on_the_thread_count() {
+        let data = two_blobs(2500); // 5000 rows: the approximate searches
+        for flavor in [Flavor::UmapLearn, Flavor::Seurat] {
+            let params = UmapParams {
+                flavor,
+                n_epochs: 5,
+                ..UmapParams::default()
+            };
+            let on = |threads: usize| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .unwrap()
+                    .install(|| umap(&data, 5000, 8, &params).unwrap())
+            };
+            assert_eq!(on(1), on(4), "{flavor:?}");
+        }
     }
 
     #[test]

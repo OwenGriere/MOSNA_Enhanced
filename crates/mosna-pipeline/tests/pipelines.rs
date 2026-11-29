@@ -2646,3 +2646,154 @@ fn a_run_without_a_sub_directory_writes_where_it_always_has() {
         .join("Niche_Analysis/1-1-1/run.json")
         .is_file());
 }
+
+/// `n_variable_features` keeps the most variable of the aggregated columns,
+/// as Seurat's `FindVariableFeatures(vst)` ranks them over the cohort: the
+/// NAS table then has two statistics for each of those alone, the selection is
+/// cached for the next run, and the statistics behind it are written out.
+#[test]
+fn niche_analysis_aggregates_only_the_variable_columns() {
+    let workspace = Workspace::new(2, 100, &["A", "B"]);
+    // Forty-three "genes": forty Poisson-like, three bursting far above their
+    // mean. vst needs enough genes for its loess to see a trend: with a dozen,
+    // its 30 % window is three points wide and every gene explains itself.
+    let genes: Vec<String> = (0..43).map(|g| format!("g{g}")).collect();
+    for sample in 1..=2 {
+        let path = workspace
+            .root()
+            .join(format!("raw/nodes_patient-{sample}_sample-1.parquet"));
+        let mut table = read_table(&path, Extension::Parquet).unwrap();
+        for (g, name) in genes.iter().enumerate() {
+            let values: Vec<f64> = (0..100)
+                .map(|i| {
+                    if g >= 40 {
+                        if (i + g + sample) % 17 == 0 {
+                            80.0
+                        } else {
+                            1.0
+                        }
+                    } else {
+                        let lambda = 0.5 + g as f64 * 0.3;
+                        let u = ((i * 7919 + g * 104_729 + sample * 31) % 1000) as f64 / 1000.0;
+                        (lambda + (u - 0.5) * 2.0 * lambda.sqrt()).max(0.0).round()
+                    }
+                })
+                .collect();
+            table.set_column(name, Table::f64_array(values)).unwrap();
+        }
+        mosna_io::write::write_parquet::write_parquet(&table, &path).unwrap();
+    }
+
+    let yaml = config()
+        .to_yaml_string()
+        .unwrap()
+        .replace(
+            "Column to aggregate: Cluster",
+            &format!("Column to aggregate: [{}]", genes.join(", ")),
+        )
+        .replacen(
+            "    normalize: total\n",
+            "    normalize: total\n    n_variable_features: 3\n",
+            1,
+        );
+    let configuration = RawConfig::from_yaml_str(&yaml).unwrap();
+    tysserand_network(
+        &configuration,
+        workspace.root(),
+        &SilentProgress,
+        &NoFigures,
+    )
+    .unwrap();
+
+    let spoken = Spoken::default();
+    niche_analysis(&configuration, workspace.root(), &spoken, &NoFigures).unwrap();
+    assert!(
+        spoken.said("[PROCESS] Variable features (vst): keeping 3 of 43"),
+        "{:?}",
+        spoken.lines()
+    );
+
+    let cache = workspace
+        .root()
+        .join("temp/intermediate_files/var_aggreg-1/var_aggreg_1.parquet");
+    let table = read_table(&cache, Extension::Parquet).unwrap();
+    for name in ["g40", "g41", "g42"] {
+        assert!(
+            table.has_column(&format!("{name} mean")),
+            "{:?}",
+            table.column_names()
+        );
+        assert!(table.has_column(&format!("{name} std")));
+    }
+    assert!(!table.has_column("g0 mean"));
+    assert_eq!(
+        table.n_columns(),
+        3 * 2 + 2,
+        "three genes, two statistics, two ids"
+    );
+
+    let dir = workspace
+        .root()
+        .join("temp/intermediate_files/variable_features");
+    let csv = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .find(|p| p.extension().is_some_and(|x| x == "csv"))
+        .expect("the vst table is written");
+    let text = std::fs::read_to_string(csv).unwrap();
+    assert!(text.starts_with("feature,mean,variance,variance_expected,variance_standardized,rank"));
+    assert_eq!(text.lines().count(), 44);
+
+    let again = Spoken::default();
+    niche_analysis(&configuration, workspace.root(), &again, &NoFigures).unwrap();
+    assert!(
+        again.said("Reusing the cached variable features"),
+        "{:?}",
+        again.lines()
+    );
+}
+
+/// Each analysis says how many CPU it actually used: Tysserand its workers,
+/// the NAS aggregation every core, the reduction its pool and, in the Seurat
+/// mode, where uwot's gradient descent runs.
+#[test]
+fn every_analysis_reports_the_cpu_it_uses() {
+    let workspace = Workspace::new(2, 60, &["A", "B"]);
+    let yaml = config().to_yaml_string().unwrap().replacen(
+        "    normalize: total\n",
+        "    normalize: total\n    umap_mode: seurat\n    CPU: 2\n",
+        1,
+    );
+    let configuration = RawConfig::from_yaml_str(&yaml).unwrap();
+
+    let tysserand = Spoken::default();
+    tysserand_network(&configuration, workspace.root(), &tysserand, &NoFigures).unwrap();
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let workers = 4.min(cores).min(2);
+    assert!(
+        tysserand.said(&format!("[INFO] Tysserand: {workers} CPU used (CPU: 4;")),
+        "{:?}",
+        tysserand.lines()
+    );
+
+    let niches = Spoken::default();
+    niche_analysis(&configuration, workspace.root(), &niches, &NoFigures).unwrap();
+    assert!(
+        niches.said(&format!("[INFO] NAS aggregation: {cores} CPU")),
+        "{:?}",
+        niches.lines()
+    );
+    assert!(
+        niches.said(&format!(
+            "[INFO] Reduction (seurat): {} CPU used (CPU: 2;",
+            2.min(cores)
+        )),
+        "{:?}",
+        niches.lines()
+    );
+    assert!(
+        niches.said("uwot gradient descent on 1 thread"),
+        "{:?}",
+        niches.lines()
+    );
+}

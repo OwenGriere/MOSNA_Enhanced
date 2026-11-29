@@ -67,15 +67,84 @@ pub fn make_features_nas(
 
     let width = n_var * n_stats;
     let mut values = vec![0.0f64; n_obs * width];
+    aggregate(
+        |node, v| x[node * n_var + v],
+        n_obs,
+        n_var,
+        pairs,
+        order,
+        want_std,
+        &mut values,
+        |v| v,
+    );
 
-    if n_obs == 0 || n_var == 0 {
-        return NasFeatures {
-            column_names,
-            values,
-            n_rows: n_obs,
-        };
+    NasFeatures {
+        column_names,
+        values,
+        n_rows: n_obs,
     }
+}
 
+/// The column names [`make_features_nas`] gives `var_names`, without
+/// computing anything: what a caller sizing the table needs first.
+pub fn nas_column_names(var_names: &[String], stat_names: &[String], var_sep: &str) -> Vec<String> {
+    let n_stats = if stat_names.len() > 1 { 2 } else { 1 };
+    let mut column_names = Vec::with_capacity(var_names.len() * n_stats);
+    for stat in stat_names.iter().take(n_stats) {
+        for var in var_names {
+            column_names.push(format!("{var}{var_sep}{stat}"));
+        }
+    }
+    column_names
+}
+
+/// [`make_features_nas`] written straight into `out`, single precision, from
+/// one slice per variable.
+///
+/// The memory-lean form the cohort table is built with: `columns` can borrow
+/// the nodes file's own Arrow buffers, so no row-major copy of the attributes
+/// is made, and `out` is this sample's rows of the cohort table, so the
+/// sample's features are never held twice. The sums are the same, in the same
+/// order, in double precision; only the stored result is narrowed.
+pub fn make_features_nas_into(
+    columns: &[&[f64]],
+    n_obs: usize,
+    pairs: &[Pair],
+    order: usize,
+    want_std: bool,
+    out: &mut [f32],
+) {
+    let n_var = columns.len();
+    debug_assert_eq!(out.len(), n_obs * n_var * if want_std { 2 } else { 1 });
+    aggregate(
+        |node, v| columns[v][node],
+        n_obs,
+        n_var,
+        pairs,
+        order,
+        want_std,
+        out,
+        |v| v as f32,
+    );
+}
+
+/// The kernel both forms share: mean, and population standard deviation in
+/// two passes, over each node's `order`-hop neighbourhood.
+#[allow(clippy::too_many_arguments)]
+fn aggregate<T: Send>(
+    x: impl Fn(usize, usize) -> f64 + Sync,
+    n_obs: usize,
+    n_var: usize,
+    pairs: &[Pair],
+    order: usize,
+    want_std: bool,
+    values: &mut [T],
+    store: impl Fn(f64) -> T + Sync,
+) {
+    if n_obs == 0 || n_var == 0 {
+        return;
+    }
+    let width = n_var * if want_std { 2 } else { 1 };
     let adj = Adjacency::from_pairs(pairs, n_obs);
 
     // One node per work item; each writes only its own row, so the rows can be
@@ -89,10 +158,10 @@ pub fn make_features_nas(
             for v in 0..n_var {
                 let mut sum = 0.0;
                 for &neighbour in neighbourhood {
-                    sum += x[neighbour as usize * n_var + v];
+                    sum += x(neighbour as usize, v);
                 }
                 let mean = sum / count;
-                row[v] = mean;
+                row[v] = store(mean);
 
                 if want_std {
                     // Two-pass, like `np.std`: subtracting the mean inside
@@ -102,20 +171,14 @@ pub fn make_features_nas(
                     // for one-hot phenotype indicators.
                     let mut sum_sq = 0.0;
                     for &neighbour in neighbourhood {
-                        let delta = x[neighbour as usize * n_var + v] - mean;
+                        let delta = x(neighbour as usize, v) - mean;
                         sum_sq += delta * delta;
                     }
-                    row[n_var + v] = (sum_sq / count).sqrt();
+                    row[n_var + v] = store((sum_sq / count).sqrt());
                 }
             }
         },
     );
-
-    NasFeatures {
-        column_names,
-        values,
-        n_rows: n_obs,
-    }
 }
 
 #[cfg(test)]

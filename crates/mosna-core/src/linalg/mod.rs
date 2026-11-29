@@ -11,9 +11,13 @@
 //! algorithms are the right choice. The one exception is the spectral
 //! initialisation of UMAP, which needs a few eigenvectors of the cell graph
 //! itself: [`mod@lobpcg`] computes those from matrix-vector products alone.
+//! The other is the Seurat mode's PCA, whose feature table can be tens of
+//! thousands of columns wide: [`mod@irlba`] finds its leading components the
+//! same way.
 
 pub mod cholesky;
 pub mod eigen;
+pub mod irlba;
 pub mod kmeans;
 pub mod lobpcg;
 

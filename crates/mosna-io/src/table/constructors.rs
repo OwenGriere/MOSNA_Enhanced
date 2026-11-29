@@ -120,6 +120,11 @@ impl Table {
         Arc::new(Float64Array::from_iter_values(values))
     }
 
+    /// Helper building an `f32` column array.
+    pub fn f32_array(values: impl IntoIterator<Item = f32>) -> ArrayRef {
+        Arc::new(arrow_array::Float32Array::from_iter_values(values))
+    }
+
     /// Helper building an `i64` column array.
     pub fn i64_array(values: impl IntoIterator<Item = i64>) -> ArrayRef {
         Arc::new(Int64Array::from_iter_values(values))

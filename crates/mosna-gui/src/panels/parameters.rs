@@ -151,6 +151,8 @@ fn sections(app: &mut MosnaApp, ui: &mut egui::Ui) {
     // fields are of any use, so the whole tab is re-evaluated after the pass rather than during
     // it — a field cannot be disabled while it is being drawn.
     let mut choice_changed = false;
+    // A new UMAP mode also brings its implementation's defaults with it.
+    let mut mode_changed = false;
 
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -192,13 +194,20 @@ fn sections(app: &mut MosnaApp, ui: &mut egui::Ui) {
                         {
                             choice_changed = true;
                         }
+                        if changed && key == "umap_mode" {
+                            mode_changed = true;
+                        }
                         ui.add_space(4.0);
                     }
                 });
             }
         });
 
-    if choice_changed {
+    if mode_changed {
+        let section = app.form.sections[section_index].name.clone();
+        let tab = tabs[tab_index].clone();
+        app.form.apply_umap_mode_defaults(&section, &tab);
+    } else if choice_changed {
         app.form.refresh();
     }
 }
@@ -382,7 +391,7 @@ fn actions(app: &mut MosnaApp, ui: &mut egui::Ui) {
         ui.scope(|ui| match row.as_slice() {
             [step] => {
                 if step_button(ui, *step, None).clicked() {
-                    app.start(*step);
+                    app.request_start(*step);
                 }
             }
             steps => {
@@ -406,7 +415,7 @@ fn actions(app: &mut MosnaApp, ui: &mut egui::Ui) {
                         ui.horizontal(|ui| {
                             for step in steps {
                                 if step_button(ui, *step, Some(width)).clicked() {
-                                    app.start(*step);
+                                    app.request_start(*step);
                                 }
                             }
                         });
@@ -414,7 +423,7 @@ fn actions(app: &mut MosnaApp, ui: &mut egui::Ui) {
                     None => {
                         for step in steps {
                             if step_button(ui, *step, None).clicked() {
-                                app.start(*step);
+                                app.request_start(*step);
                             }
                         }
                     }

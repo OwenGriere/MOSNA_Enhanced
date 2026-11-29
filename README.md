@@ -280,37 +280,58 @@ mosna sensitivity-analysis --log sensitivity_plan.log               # run it
 mosna sensitivity-analysis --log sensitivity_plan.log --working_dir /scratch/run
 ```
 
-### UMAP starting layout — `init`
+### UMAP implementation — `umap_mode`
 
 When a niche sub-section (`Aggregated nodes` or `Per sample`) asks for
-`reducer_type: umap`, the key `init` chooses where the layout optimisation
-starts:
+`reducer_type: umap`, the key `umap_mode` chooses which implementation of UMAP
+is reproduced. Each starts its layout the way that implementation does, so
+there is no longer a separate `init` key; one left in an older configuration is
+ignored, and dropped when the interface saves it.
 
-| `init` | Starting layout | When to use it |
+| `umap_mode` | What runs | Its own defaults |
 |---|---|---|
-| `pca` *(default)* | The leading principal components of the aggregated features — umap-learn's `init='pca'`. | The usual choice, and the cheapest: the global arrangement of the features is there from the first epoch, and the descent refines it. |
-| `spectral` | The eigenvectors of the normalised Laplacian of the UMAP graph itself (a Laplacian eigenmap), for its smallest non-trivial eigenvalues — umap-learn's `init='spectral'`, its own default. When the graph falls apart into several connected components, each is laid out on its own and the components are placed by a spectral embedding of their centroids, as umap-learn does. | To start exactly as umap-learn does by default, for a comparison with the Python reference. It costs an eigensolver on the cell graph (LOBPCG), which grows with the cohort. |
+| `umap-learn` *(default)* | Python's umap-learn 0.5.12, as `mosna/clustering.py` calls it, on the aggregated features themselves: exact neighbours below 4096 cells and NN-descent above, the spectral start (eigenvectors of the normalised Laplacian, components of a disconnected graph placed as umap-learn places them), scaled to a largest coordinate of 10 with noise σ = 10⁻⁴ and each axis rescaled to `[0, 10]`. | `n_neighbors: 15`, `metric: euclidean`, `min_dist: 0.1` |
+| `seurat` | R Seurat's chain. First `ScaleData`: each feature centred, divided by its standard deviation, clipped at 10 from above. Then `RunPCA`: the first `n_pcs` components, at most 50 and at most the number of features minus one. Then `RunUMAP` through uwot: neighbours by Annoy (50 trees, `search_k = 2 · n_neighbors · 50`), exact below 4096 cells for `euclidean`; uwot's smooth-kNN and fuzzy union; the spectral start scaled to 10 with noise σ = 10⁻⁴, or uwot's scaled PCA when the graph is disconnected; uwot's single-threaded gradient descent; the result centred. | `n_neighbors: 30`, `metric: cosine`, `min_dist: 0.3`, `n_pcs: 30` |
 
-Either way the start is then treated as umap-learn 0.5.12 treats it: scaled so
-its largest coordinate is 10, with a little Gaussian noise (σ = 10⁻⁴) that
-separates cells whose features are identical, and each axis rescaled to
-`[0, 10]`.
+Choosing a mode in the interface fills `n_neighbors`, `metric` and `min_dist`
+with that implementation's defaults. They stay editable afterwards. `n_pcs` is
+only editable in the `seurat` mode.
 
 ```yaml
 Niche Analysis:
   Aggregated nodes:
     reducer_type: umap
-    n_neighbors: 20
-    min_dist: 0.0
-    init: pca        # or spectral
+    n_neighbors: 30
+    metric: cosine
+    min_dist: 0.3
+    umap_mode: seurat   # or umap-learn
+    n_pcs: 30           # seurat only
 ```
 
-The key is optional: a configuration without it runs with `pca`, and keeps its
-run numbers. It is ignored with `reducer_type: none`, and greyed out in the
-interface then. A run with `init: spectral` is stored apart from the `pca` one
-(its reduction directory ends in `_init-spectral`), and `init` can be swept over
-in a sensitivity analysis like `metric`. Both starts are seeded, so either gives
-the same embedding twice.
+Both keys are optional: a configuration without them runs with `umap-learn`.
+They are ignored with `reducer_type: none`, and greyed out in the interface
+then.
+
+The reduction directory ends in `_mode-umap-learn` or `_mode-seurat_npcs-<n>`,
+and the register records the mode. No run made before the key existed is
+therefore taken for a run of either mode: those started from a PCA layout.
+`umap_mode` and `n_pcs` can be swept over in a sensitivity analysis like
+`metric`. Both modes are seeded, so either gives the same embedding twice.
+
+The Seurat mode departs from R in one place: its random streams are this
+port's own, `irlba`'s start vector among them, so its principal components
+agree with R's to `irlba`'s tolerance (1e-5) rather than to the bit, with
+their signs fixed (largest loading positive). The PCA is a port of `irlba`
+working from matrix-vector products alone: neither the scaled matrix nor a
+features × features one is stored, so a NAS table of a whole transcriptome —
+two statistics per gene, tens of thousands of columns — goes through. On 16
+cores, 20 000 cells × 40 000 columns took about 30 seconds.
+
+Its gradient descent is sequential, as uwot's is by default, so it is the
+slower mode: on 200 000 cells it took about four minutes, against under one
+for umap-learn. `CPU: max` runs that descent on every core too, as uwot does
+with `n_sgd_threads > 1` — faster, but the embedding then changes from run to
+run; any number of threads leaves it sequential and reproducible.
 
 `n_neighbors` counts the cell itself, as in umap-learn: `n_neighbors: 20` links
 each cell to its 19 nearest other cells.
