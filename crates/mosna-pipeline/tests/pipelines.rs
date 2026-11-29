@@ -2752,3 +2752,48 @@ fn niche_analysis_aggregates_only_the_variable_columns() {
         again.lines()
     );
 }
+
+/// Each analysis says how many CPU it actually used: Tysserand its workers,
+/// the NAS aggregation every core, the reduction its pool and, in the Seurat
+/// mode, where uwot's gradient descent runs.
+#[test]
+fn every_analysis_reports_the_cpu_it_uses() {
+    let workspace = Workspace::new(2, 60, &["A", "B"]);
+    let yaml = config().to_yaml_string().unwrap().replacen(
+        "    normalize: total\n",
+        "    normalize: total\n    umap_mode: seurat\n    CPU: 2\n",
+        1,
+    );
+    let configuration = RawConfig::from_yaml_str(&yaml).unwrap();
+
+    let tysserand = Spoken::default();
+    tysserand_network(&configuration, workspace.root(), &tysserand, &NoFigures).unwrap();
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let workers = 4.min(cores).min(2);
+    assert!(
+        tysserand.said(&format!("[INFO] Tysserand: {workers} CPU used (CPU: 4;")),
+        "{:?}",
+        tysserand.lines()
+    );
+
+    let niches = Spoken::default();
+    niche_analysis(&configuration, workspace.root(), &niches, &NoFigures).unwrap();
+    assert!(
+        niches.said(&format!("[INFO] NAS aggregation: {cores} CPU")),
+        "{:?}",
+        niches.lines()
+    );
+    assert!(
+        niches.said(&format!(
+            "[INFO] Reduction (seurat): {} CPU used (CPU: 2;",
+            2.min(cores)
+        )),
+        "{:?}",
+        niches.lines()
+    );
+    assert!(
+        niches.said("uwot gradient descent on 1 thread"),
+        "{:?}",
+        niches.lines()
+    );
+}

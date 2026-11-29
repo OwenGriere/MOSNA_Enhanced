@@ -719,6 +719,24 @@ pub fn split_stat_list(section: &Value, key: &str, default: &[&str]) -> Vec<Stri
 #[cfg(test)]
 mod tests {
 
+    /// The selection enters the aggregation's identity only when it selects:
+    /// keeping every column, or aggregating one categorical column, is the
+    /// aggregation that was always computed.
+    #[test]
+    fn the_variable_features_enter_the_identity_only_when_they_select() {
+        let of = |yaml: &str| NicheParams::from_value(&serde_yaml::from_str(yaml).unwrap());
+        let genes: Vec<String> = (0..10).map(|g| format!("g{g}")).collect();
+        let none = of("order: 1\n").features_parameters(&genes, 10);
+        let five = of("n_variable_features: 5\n").features_parameters(&genes, 5);
+        let all = of("n_variable_features: 10\n").features_parameters(&genes, 10);
+        let single = of("n_variable_features: 5\n").features_parameters(&genes[..1], 3);
+        assert_eq!(five["variable_features"]["n"], 5);
+        assert_eq!(five["variable_features"]["method"], "vst");
+        assert!(none.get("variable_features").is_none());
+        assert_eq!(all, none, "keeping every column is no selection");
+        assert!(single.get("variable_features").is_none());
+    }
+
     /// `CPU: max` changes Seurat's embedding, so it enters the fingerprint;
     /// a number, or umap-learn, does not.
     #[test]

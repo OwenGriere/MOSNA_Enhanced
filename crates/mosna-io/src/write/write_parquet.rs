@@ -235,6 +235,20 @@ mod batch_writer_tests {
     use super::*;
     use crate::read::read_parquet::{read_parquet, read_parquet_key};
 
+    /// Nothing written, nothing replaced: the file already there stays.
+    #[test]
+    fn finishing_without_a_batch_leaves_the_target_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.parquet");
+        std::fs::write(&path, b"before").unwrap();
+        AtomicParquetWriter::create(&path, &[])
+            .unwrap()
+            .finish()
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"before");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
     #[test]
     fn batches_land_in_one_file_with_their_metadata() {
         let dir = tempfile::tempdir().unwrap();

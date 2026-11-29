@@ -69,7 +69,8 @@ pub enum Clusterer {
 pub struct CohortInputs {
     /// The largest sample, in cells.
     pub largest_sample: u64,
-    /// The widest nodes file, in columns — the label write-back reads it whole.
+    /// The widest nodes file, in columns — the label write-back rewrites it
+    /// batch by batch.
     pub widest_file: u64,
     /// Statistics per column: 2 for mean and std.
     pub n_stats: u64,
@@ -206,8 +207,11 @@ fn estimate_mode(cohort: &CohortInputs, mode: &ModeInputs) -> ModeEstimate {
     };
     push("Clustering", clustering + cluster_input, resident);
 
-    // The labels are written back into each nodes file, read whole.
-    let write_back = cohort.largest_sample * cohort.widest_file * 16 + n * cluster_width * 16;
+    // The labels are written back into each nodes file one batch at a time:
+    // the batch as decoded, as encoded, and the column added to it.
+    let file_batch =
+        (BATCH_VALUES * 8).min(cohort.largest_sample * cohort.widest_file.max(1) * 8 + 4096);
+    let write_back = 3 * file_batch + n * cluster_width * 16;
     push(
         "Labels written back, embedding saved",
         write_back + cluster_input,
@@ -317,6 +321,26 @@ mod tests {
             .find(|p| p.label == "Clustering")
             .unwrap();
         assert!(clustering.transient >= 100_000 * 2000 * 8);
+    }
+
+    /// A sample with a column per gene is rewritten a batch at a time: the
+    /// phase does not grow with the file.
+    #[test]
+    fn the_label_write_back_is_bounded_by_a_batch() {
+        let small = estimate(&cohort(10_000), &[mode(10_000, 100, false)]);
+        let mut wide = cohort(2_000_000);
+        wide.widest_file = 40_000;
+        let large = estimate(&wide, &[mode(10_000, 100, false)]);
+        let phase = |e: &MemoryEstimate| {
+            e.modes[0]
+                .phases
+                .iter()
+                .find(|p| p.label.starts_with("Labels written back"))
+                .unwrap()
+                .transient
+        };
+        assert!(phase(&large) <= 3 * BATCH_VALUES * 8 + 10_000 * 2 * 16 * 2);
+        assert!(phase(&large) >= phase(&small));
     }
 
     #[test]

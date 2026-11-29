@@ -1127,6 +1127,65 @@ Niche Analysis:
         );
     }
 
+    /// `n_variable_features` has a box of its own above the reduction, empty
+    /// when the file has no such key, and an empty box is written back as
+    /// null — every column, as before.
+    #[test]
+    fn the_variable_features_box_opens_empty_and_saves_null() {
+        let form = form();
+        let tab = form
+            .sections
+            .iter()
+            .find(|s| s.name == "Niche Analysis")
+            .unwrap()
+            .tabs
+            .iter()
+            .find(|t| t.name == "Aggregated nodes")
+            .unwrap();
+        let titles: Vec<&str> = tab.groups.iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(
+            &titles[..2],
+            ["Variable features", "Reduction"],
+            "{titles:?}"
+        );
+        assert_eq!(
+            text_of_in(
+                &form,
+                "Niche Analysis",
+                "Aggregated nodes",
+                "n_variable_features"
+            ),
+            ""
+        );
+
+        let mut saved = RawConfig::from_yaml_str(SAMPLE).unwrap();
+        form.apply_to(&mut saved);
+        let section = saved
+            .section("Niche Analysis")
+            .unwrap()
+            .get("Aggregated nodes")
+            .unwrap();
+        assert_eq!(section.get("n_variable_features"), Some(&Value::Null));
+
+        let mut form = form;
+        form.set_text(
+            "Niche Analysis",
+            "Aggregated nodes",
+            "n_variable_features",
+            "2000",
+        );
+        form.apply_to(&mut saved);
+        let section = saved
+            .section("Niche Analysis")
+            .unwrap()
+            .get("Aggregated nodes")
+            .unwrap();
+        assert_eq!(
+            section.get("n_variable_features").and_then(Value::as_i64),
+            Some(2000)
+        );
+    }
+
     /// The threads belong to the reduction: no reducer, nothing to run them.
     #[test]
     fn no_reduction_retires_the_cpu() {

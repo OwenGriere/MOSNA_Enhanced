@@ -127,6 +127,21 @@ pub fn for_each_batch(
 mod tests {
     use super::*;
 
+    /// A delimited file cannot be read by halves: it comes as one batch.
+    #[test]
+    fn a_csv_is_one_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let csv = dir.path().join("nodes.csv");
+        std::fs::write(&csv, "a,b\n1,2\n3,4\n5,6\n").unwrap();
+        let mut sizes = Vec::new();
+        for_each_batch(&csv, Extension::Csv, &["a"], 1, |batch| {
+            sizes.push(batch.n_rows());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(sizes, vec![3]);
+    }
+
     #[test]
     fn known_extensions_parse() {
         assert_eq!(Extension::parse("csv").unwrap(), Extension::Csv);

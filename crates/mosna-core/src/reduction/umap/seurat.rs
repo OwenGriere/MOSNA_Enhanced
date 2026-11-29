@@ -16,7 +16,7 @@
 //!    (Seurat's own defaults being 30, `cosine` and 0.3):
 //!    * neighbours: `FNN` (exact) below 4096 cells for the Euclidean metric,
 //!      Annoy otherwise — 50 trees, `search_k = 2 * n_neighbors * 50`; see
-//!      [`RAnnoy`](crate::reduction::umap::rannoy::RAnnoy), the Rust port;
+//!      [`crate::reduction::umap::rannoy::RAnnoy`], the Rust port;
 //!    * the fuzzy graph: uwot's `smooth_knn` — `rho` interpolated by
 //!      `local_connectivity`, `sigma` by bisection to `log2(k)` over the
 //!      neighbours other than the first, the best `sigma` kept when the

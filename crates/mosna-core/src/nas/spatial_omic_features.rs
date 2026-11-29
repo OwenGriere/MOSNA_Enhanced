@@ -193,11 +193,23 @@ impl VarAggreg {
         patient_column: &str,
         sample_column: Option<&str>,
     ) -> Result<()> {
+        let rows = cache_batch_rows(self.n_columns());
+        self.write_cache_in(path, metadata, patient_column, sample_column, rows)
+    }
+
+    fn write_cache_in(
+        &self,
+        path: &Path,
+        metadata: &[(String, String)],
+        patient_column: &str,
+        sample_column: Option<&str>,
+        batch: usize,
+    ) -> Result<()> {
         let width = self.n_columns();
         let mut writer = AtomicParquetWriter::create(path, metadata)?;
         let mut start = 0;
         loop {
-            let end = (start + cache_batch_rows(width)).min(self.n_rows);
+            let end = (start + batch).min(self.n_rows);
             let mut pairs: Vec<(String, arrow_array_ref::ArrayRef)> = Vec::with_capacity(width + 2);
             for (col, name) in self.column_names.iter().enumerate() {
                 let values = (start..end).map(|row| self.values[row * width + col]);
@@ -236,6 +248,16 @@ impl VarAggreg {
         patient_column: &str,
         sample_column: Option<&str>,
     ) -> Result<Self> {
+        let width = read_parquet_column_names(path)?.len();
+        Self::read_cache_in(path, patient_column, sample_column, cache_batch_rows(width))
+    }
+
+    fn read_cache_in(
+        path: &Path,
+        patient_column: &str,
+        sample_column: Option<&str>,
+        batch: usize,
+    ) -> Result<Self> {
         let column_names: Vec<String> = read_parquet_column_names(path)?
             .into_iter()
             .filter(|name| name != patient_column && Some(name.as_str()) != sample_column)
@@ -246,7 +268,7 @@ impl VarAggreg {
         let mut patients = Vec::with_capacity(n_rows);
         let mut samples = Vec::with_capacity(n_rows);
         let mut offset = 0usize;
-        for_each_parquet_batch(path, None, cache_batch_rows(width), |batch| {
+        for_each_parquet_batch(path, None, batch, |batch| {
             let rows = batch.n_rows();
             if offset + rows > n_rows {
                 return Err(mosna_io::IoError::invalid("more rows than the footer says"));
@@ -539,6 +561,101 @@ mod tests {
             dir.join(format!("edges_patient-{patient}_sample-{sample}.parquet")),
         )
         .unwrap();
+    }
+
+    fn aggreg(n_rows: usize) -> VarAggreg {
+        VarAggreg {
+            column_names: vec!["a mean".into(), "b mean".into()],
+            values: (0..n_rows * 2).map(|i| i as f32 * 0.25).collect(),
+            n_rows,
+            patients: (0..n_rows).map(|i| format!("p{}", i % 3)).collect(),
+            samples: (0..n_rows).map(|i| Some(format!("s{}", i % 2))).collect(),
+        }
+    }
+
+    /// Written and read back over many batches, the table is the table: same
+    /// values in the same rows, the ids with them, the metadata in the footer.
+    #[test]
+    fn the_cache_round_trips_across_batches() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("var_aggreg_1.parquet");
+        let table = aggreg(1000);
+        let meta = [("mosna.source".to_string(), "x".to_string())];
+        table
+            .write_cache_in(&path, &meta, "patient", Some("sample"), 64)
+            .unwrap();
+        let back = VarAggreg::read_cache_in(&path, "patient", Some("sample"), 37).unwrap();
+        assert_eq!(back.column_names, table.column_names);
+        assert_eq!(back.values, table.values);
+        assert_eq!(back.patients, table.patients);
+        assert_eq!(back.samples, table.samples);
+        assert_eq!(
+            mosna_io::read::read_parquet::read_parquet_key(&path, "mosna.source")
+                .unwrap()
+                .as_deref(),
+            Some("x")
+        );
+        // The public pair agrees with it.
+        let again = VarAggreg::read_parquet_cache(&path, "patient", Some("sample")).unwrap();
+        assert_eq!(again.values, table.values);
+    }
+
+    /// A cache an earlier version wrote, in double precision and without a
+    /// sample level, is still read.
+    #[test]
+    fn a_double_precision_cache_from_before_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.parquet");
+        let old = Table::from_columns(vec![
+            ("a mean".into(), Table::f64_array([0.5, 1.5, 2.5])),
+            ("patient".into(), Table::string_array(["1", "1", "2"])),
+        ])
+        .unwrap();
+        write_parquet(&old, &path).unwrap();
+        let back = VarAggreg::read_parquet_cache(&path, "patient", None).unwrap();
+        assert_eq!(back.values, vec![0.5f32, 1.5, 2.5]);
+        assert_eq!(back.samples, vec![None, None, None]);
+    }
+
+    /// Numeric columns are aggregated whatever their storage: doubles read in
+    /// place, integers converted, a column the sample lacks as zeros — the
+    /// same numbers the row-major reference gives, narrowed.
+    #[test]
+    fn numeric_columns_are_aggregated_whatever_their_storage() {
+        let dir = tempfile::tempdir().unwrap();
+        let nodes = Table::from_columns(vec![
+            ("d".into(), Table::f64_array([1.0, 4.0, 10.0])),
+            ("i".into(), Table::i64_array([2, 0, 7])),
+        ])
+        .unwrap();
+        write_parquet(&nodes, dir.path().join("nodes_patient-1_sample-1.parquet")).unwrap();
+        write_parquet(
+            &Table::from_edges(&[(0, 1), (1, 2)]).unwrap(),
+            dir.path().join("edges_patient-1_sample-1.parquet"),
+        )
+        .unwrap();
+        let mut opts = options(dir.path());
+        opts.make_onehot = false;
+        opts.attributes_col = vec!["d".into(), "missing".into(), "i".into()];
+        opts.use_attributes = opts.attributes_col.clone();
+
+        let got =
+            compute_spatial_omic_features_single_network(&opts, &SampleId::with_sample("1", "1"))
+                .unwrap();
+
+        let x = [1.0, 0.0, 2.0, 4.0, 0.0, 0.0, 10.0, 0.0, 7.0];
+        let reference = crate::nas::make_features_nas(
+            &x,
+            3,
+            &[(0, 1), (1, 2)],
+            1,
+            &opts.use_attributes,
+            &opts.stat_names,
+            " ",
+        );
+        assert_eq!(got.column_names, reference.column_names);
+        let narrowed: Vec<f32> = reference.values.iter().map(|&v| v as f32).collect();
+        assert_eq!(got.values, narrowed);
     }
 
     #[test]
