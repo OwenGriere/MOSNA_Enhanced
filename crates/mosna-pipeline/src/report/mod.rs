@@ -18,7 +18,7 @@ use std::time::SystemTime;
 use crate::error::{PipelineError, Result};
 use crate::progress::Progress;
 
-/// The name of the report, at the root of the working directory.
+/// The name of the report, at the root of the output directory.
 ///
 /// Fixed, and next to the results rather than under them: a report the user has
 /// to go looking for is a report that does not get read. Being fixed is also
@@ -152,7 +152,7 @@ mod tests {
         );
     }
 
-    /// A working directory that is not there is worth a message naming it, not
+    /// An output directory that is not there is worth a message naming it, not
     /// an `Os { code: 2 }`.
     #[test]
     fn a_missing_working_directory_is_reported_by_name() {

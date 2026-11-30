@@ -403,7 +403,10 @@ fn parameters_carry_their_explanatory_tooltip() {
     let field = form
         .field("Niche Analysis", "Aggregated nodes", "resolution")
         .unwrap();
-    let tooltip = field.tooltip.unwrap_or_default();
+    let tooltip = field
+        .tooltip
+        .map(|hint| hint.summary.en)
+        .unwrap_or_default();
     assert!(tooltip.contains("Leiden"), "got `{tooltip}`");
 }
 
@@ -616,8 +619,8 @@ fn each_step_builds_its_command_line() {
         let arguments = step.arguments(config_path, working_dir);
         assert_eq!(arguments[0], sub_command, "wrong sub-command for {step:?}");
         assert!(
-            arguments.contains(&"--working_dir".to_string()),
-            "{step:?} must pass --working_dir"
+            arguments.contains(&"--output-dir".to_string()),
+            "{step:?} must pass --output-dir"
         );
         if step == Step::ClearTemporary {
             assert!(

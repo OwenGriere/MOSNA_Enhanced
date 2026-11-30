@@ -55,7 +55,9 @@ pub fn spec(composition: &NicheComposition, normalize: Normalize, save_dir: &Pat
             serde_json::json!(palette::linear(&blues(), palette::STOPS)),
         )
         .set("domain", serde_json::json!([low, high]))
-        .set("width", 2000)
+        // One column per niche: a fine clustering widens the figure rather
+        // than squeezing its columns, as the height grows with the phenotypes.
+        .set("width", super::matrix_width(columns, 2000))
         .set("height", height)
         .set_f64_blob("z", &composition.counts, &[rows, columns])
 }
@@ -125,5 +127,22 @@ mod tests {
         };
         let json = spec(&empty, Normalize::Total, Path::new("/out")).to_json();
         assert_eq!(json["z"]["shape"], serde_json::json!([0, 0]));
+    }
+
+    /// One column per niche: a fine clustering widens the figure.
+    #[test]
+    fn the_figure_widens_with_the_niches() {
+        let width_of = |niches: usize| {
+            let composition = NicheComposition {
+                phenotypes: vec!["A".to_string(), "B".to_string()],
+                niches: (0..niches as u32).collect(),
+                counts: (0..2 * niches).map(|v| v as f64).collect(),
+            };
+            spec(&composition, Normalize::Total, Path::new("/out")).to_json()["width"]
+                .as_u64()
+                .unwrap()
+        };
+        assert_eq!(width_of(3), 2000);
+        assert!(width_of(80) > width_of(40));
     }
 }

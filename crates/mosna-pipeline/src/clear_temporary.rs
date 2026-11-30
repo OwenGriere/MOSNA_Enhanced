@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::error::{PipelineError, Result};
 use crate::progress::Progress;
 
-/// Remove the `temp` directory of a working directory.
+/// Remove the `temp` directory of an output directory.
 ///
 /// Does nothing when it is absent, which is the Python's behaviour and lets the
 /// GUI's "Clear Temp Files" button be pressed at any time.
@@ -62,7 +62,7 @@ pub fn clear_temporary(working_dir: &Path, progress: &dyn Progress) -> Result<()
 /// left behind only by a run that was killed — or, before each queue had a
 /// folder of its own, by a run whose queue another had deleted underneath it.
 /// Nothing else ever cleans them up, and a sweep that crashes repeatedly would
-/// fill the working directory with figures nobody is waiting for.
+/// fill the output directory with figures nobody is waiting for.
 ///
 /// It is not an error if this fails: the queue costs disk space and nothing
 /// else, and refusing to clear the temporary data over it would be worse than

@@ -3,7 +3,7 @@
 //! The pipelines report how long each important stage took for each sample
 //! (`Progress::sample_timing`), and for the cohort when a stage runs once over
 //! all of them. This collects those reports and writes them, once the command
-//! has succeeded, to `<working_dir>/benchmark/<command>_<date>.csv`:
+//! has succeeded, to `<output-dir>/benchmark/<command>_<date>.csv`:
 //!
 //! ```text
 //! run,patient,sample,Delaunay triangulation,Reconnection of isolated cells,Sample total (with I/O),Command total (wall clock)
@@ -32,7 +32,7 @@ use std::sync::Mutex;
 use mosna_io::SampleId;
 use mosna_pipeline::Subject;
 
-/// The directory under the working directory the files are written into.
+/// The directory under the output directory the files are written into.
 pub const DIRECTORY: &str = "benchmark";
 
 /// The column holding the whole command's time.
@@ -229,7 +229,7 @@ impl Benchmark {
         Some(out)
     }
 
-    /// Write the table under `<working_dir>/benchmark/`, and say where.
+    /// Write the table under `<output-dir>/benchmark/`, and say where.
     ///
     /// Nothing is written when nothing was measured.
     pub fn write(&self, working_dir: &Path, command: &str) -> anyhow::Result<Option<PathBuf>> {

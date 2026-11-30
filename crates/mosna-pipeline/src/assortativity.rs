@@ -166,7 +166,7 @@ pub(crate) fn resolve_network_directory(
         NetworkDirectory::Default => {
             Ok((working_dir.join("temp/net_dir_mosna"), Extension::Parquet))
         }
-        // Read where the configuration says: the working directory only
+        // Read where the configuration says: the output directory only
         // receives results, and holds the networks only when they are step 1's.
         NetworkDirectory::Custom(path) => {
             Ok((PathBuf::from(path), Extension::parse(configured_extension)?))
@@ -223,9 +223,9 @@ mod tests {
         assert_eq!(extension, Extension::Csv);
     }
 
-    /// A relative directory used to be looked for under the working directory,
+    /// A relative directory used to be looked for under the output directory,
     /// which merged the input with the output; it is the configuration's to
-    /// resolve, never the working directory's.
+    /// resolve, never the output directory's.
     #[test]
     fn a_custom_directory_is_not_put_under_the_working_directory() {
         let (path, _) = resolve_network_directory(

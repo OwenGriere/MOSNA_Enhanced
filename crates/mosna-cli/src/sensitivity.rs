@@ -226,7 +226,7 @@ pub fn explanation(text: &str) -> String {
 /// machine and run on another. `plan_only` prints what would be done and stops.
 /// `benchmark` collects each run's per-sample times.
 ///
-/// Gives back the working directory the runs wrote into, `None` for a plan
+/// Gives back the output directory the runs wrote into, `None` for a plan
 /// only printed.
 pub fn run_plan(
     log: &Path,
@@ -253,7 +253,7 @@ pub fn run_plan(
         .unwrap_or_else(|| plan.working_dir.clone());
     if !working_dir.is_dir() {
         bail!(
-            "the working directory {} does not exist; pass --working_dir to run the plan elsewhere",
+            "the output directory {} does not exist; pass --output-dir to run the plan elsewhere",
             working_dir.display()
         );
     }
@@ -308,7 +308,7 @@ pub fn run_plan(
         let reporter = RunBar::new(&current, benchmark);
         let mut config = plan.configuration(index);
         // The input directories are read where the plan says, relative to
-        // the plan itself; the working directory only receives the results.
+        // the plan itself; the output directory only receives the results.
         config.resolve_input_paths(&plan_dir);
         let figures =
             Figures::with_renderer(&working_dir, Renderer::detect_captured().formats(&formats));

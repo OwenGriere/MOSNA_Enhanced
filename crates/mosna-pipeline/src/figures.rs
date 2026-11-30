@@ -14,7 +14,7 @@ use std::path::Path;
 use mosna_core::niches::{NicheComposition, Normalize};
 use mosna_io::SampleId;
 
-/// Where a figure sink may queue work under a working directory.
+/// Where a figure sink may queue work under an output directory.
 ///
 /// Declared here, on the seam, rather than inside the plotting crate: the
 /// analyses do not queue figures themselves, but `clear-temporary` has to know

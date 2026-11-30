@@ -196,24 +196,23 @@ pub fn gather(config: &RawConfig, working_dir: &Path) -> Result<MemoryReport, St
     };
 
     let mode = |name: &str, params: &NicheParams, mode_cells: u64| -> ModeInputs {
-        let (aggregated, selects) = if onehot {
-            (phenotypes, false)
+        let aggregated = if onehot {
+            phenotypes
         } else {
-            match params.variable_features_for(&columns) {
-                Some(k) => (k as u64, true),
-                None => (columns.len() as u64, false),
-            }
+            columns.len() as u64
         };
         let width = aggregated * params.n_statistics() as u64;
+        let variable_features = params.variable_features_for(width as usize);
+        let pca_width = variable_features.map_or(width, |k| k as u64);
         ModeInputs {
             name: name.to_string(),
             cells: mode_cells,
             aggregated_columns: aggregated,
-            selects_variable_features: selects,
+            variable_features: variable_features.map(|k| k as u64),
             reduction: (params.reducer_type == ReducerType::Umap).then(|| ReductionInputs {
                 seurat: params.umap_mode == UmapMode::Seurat,
                 n_neighbors: params.n_neighbors as u64,
-                n_pcs: 50.min(width.saturating_sub(1)).max(1),
+                n_pcs: 50.min(pca_width.saturating_sub(1)).max(1),
                 dims: params.dim_clust as u64,
             }),
             clusterer: match params.clusterer_type {
@@ -322,15 +321,18 @@ mod tests {
             &config(
                 dir.path(),
                 "[g0, g1, g2, g3, g4, g5]",
-                "    n_variable_features: 2\n",
+                "    select_nb_of_most_variable_features: 2\n",
             ),
             dir.path(),
         )
         .unwrap();
         assert_eq!((report.samples, report.cells), (2, 800));
         let mode = &report.estimate.modes[0];
-        assert_eq!(mode.feature_columns, 4, "two genes kept, two statistics");
-        assert!(mode.resident >= 800 * 4 * 4);
+        assert_eq!(
+            mode.feature_columns, 12,
+            "every gene aggregated, two statistics: the selection comes after"
+        );
+        assert!(mode.resident >= 800 * 12 * 4);
         assert!(report.estimate.upper_bound > mode.peak().total);
     }
 

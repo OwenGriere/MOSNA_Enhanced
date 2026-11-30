@@ -1,4 +1,4 @@
-//! The lock that lets two niche analyses share one working directory.
+//! The lock that lets two niche analyses share one output directory.
 //!
 //! # What went wrong without it
 //!
@@ -122,7 +122,7 @@ mod tests {
         assert!(dir.path().join(LOCK).is_file());
     }
 
-    /// The directory need not exist yet: the first run of a working directory
+    /// The directory need not exist yet: the first run of an output directory
     /// takes the lock before anything has created `Niche_Analysis`.
     #[test]
     fn an_absent_directory_is_created_for_the_lock() {

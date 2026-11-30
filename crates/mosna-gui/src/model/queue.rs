@@ -7,7 +7,7 @@
 //! between them.
 //!
 //! A job carries everything it is launched with, decided when it is added — the
-//! arguments, the working directory, and a copy of the configuration as the
+//! arguments, the output directory, and a copy of the configuration as the
 //! panels showed it then. Changing a parameter after queuing an analysis
 //! changes the next one, not the one already waiting.
 

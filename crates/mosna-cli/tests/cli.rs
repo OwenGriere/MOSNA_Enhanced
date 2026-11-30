@@ -2,7 +2,7 @@
 //!
 //! Written before the implementation. The command surface is part of the
 //! "identical usage" promise: the GUI launches these as sub-processes, so the
-//! sub-command names and the `--file` / `--working_dir` flags are a contract,
+//! sub-command names and the `--file` / `--output-dir` flags are a contract,
 //! not an implementation detail.
 
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use mosna_cli::{run, Cli, Command};
 use mosna_io::Table;
 
-/// A working directory with one sample, plus a configuration file on disk.
+/// An output directory with one sample, plus a configuration file on disk.
 struct Fixture {
     _dir: tempfile::TempDir,
     working_dir: PathBuf,
@@ -147,7 +147,7 @@ fn the_sub_commands_are_named_after_the_python_modules() {
                 "tysserand-network",
                 "--file",
                 "c.yaml",
-                "--working_dir",
+                "--output-dir",
                 "/w",
             ],
             "tysserand-network",
@@ -158,7 +158,7 @@ fn the_sub_commands_are_named_after_the_python_modules() {
                 "assortativity",
                 "--file",
                 "c.yaml",
-                "--working_dir",
+                "--output-dir",
                 "/w",
             ],
             "assortativity",
@@ -169,13 +169,13 @@ fn the_sub_commands_are_named_after_the_python_modules() {
                 "niche-analysis",
                 "--file",
                 "c.yaml",
-                "--working_dir",
+                "--output-dir",
                 "/w",
             ],
             "niche-analysis",
         ),
         (
-            vec!["mosna", "clear-temporary", "--working_dir", "/w"],
+            vec!["mosna", "clear-temporary", "--output-dir", "/w"],
             "clear-temporary",
         ),
     ] {
@@ -192,7 +192,7 @@ fn the_flags_match_the_python_argument_parser() {
         "tysserand-network",
         "--file",
         "/etc/mosna/configuration.yaml",
-        "--working_dir",
+        "--output-dir",
         "/data/run",
     ])
     .unwrap();
@@ -211,20 +211,20 @@ fn the_flags_match_the_python_argument_parser() {
 #[test]
 fn the_configuration_flag_is_mandatory_for_the_analyses() {
     assert!(
-        Cli::parse_from(["mosna", "tysserand-network", "--working_dir", "/w"]).is_err(),
+        Cli::parse_from(["mosna", "tysserand-network", "--output-dir", "/w"]).is_err(),
         "--file must be required"
     );
     assert!(
         Cli::parse_from(["mosna", "assortativity", "--file", "c.yaml"]).is_err(),
-        "--working_dir must be required"
+        "--output-dir must be required"
     );
 }
 
 /// Clearing the temporary files needs no configuration, exactly like
-/// `clear_temporary.py`, which only declares `--working_dir`.
+/// `clear_temporary.py`, which only declares `--output-dir`.
 #[test]
 fn clearing_needs_only_the_working_directory() {
-    let cli = Cli::parse_from(["mosna", "clear-temporary", "--working_dir", "/w"]).unwrap();
+    let cli = Cli::parse_from(["mosna", "clear-temporary", "--output-dir", "/w"]).unwrap();
     match cli.command {
         Command::ClearTemporary { working_dir } => assert_eq!(working_dir, Path::new("/w")),
         other => panic!("parsed the wrong command: {other:?}"),
@@ -233,7 +233,7 @@ fn clearing_needs_only_the_working_directory() {
 
 #[test]
 fn an_unknown_sub_command_is_rejected() {
-    assert!(Cli::parse_from(["mosna", "not-a-step", "--working_dir", "/w"]).is_err());
+    assert!(Cli::parse_from(["mosna", "not-a-step", "--output-dir", "/w"]).is_err());
 }
 
 // ---------------------------------------------------------------------------
@@ -249,7 +249,7 @@ fn the_three_analyses_run_in_sequence() {
         "tysserand-network",
         "--file",
         fixture.config().to_str().unwrap(),
-        "--working_dir",
+        "--output-dir",
         fixture.working_dir().to_str().unwrap(),
     ])
     .unwrap())
@@ -264,7 +264,7 @@ fn the_three_analyses_run_in_sequence() {
         "assortativity",
         "--file",
         fixture.config().to_str().unwrap(),
-        "--working_dir",
+        "--output-dir",
         fixture.working_dir().to_str().unwrap(),
     ])
     .unwrap())
@@ -279,7 +279,7 @@ fn the_three_analyses_run_in_sequence() {
         "niche-analysis",
         "--file",
         fixture.config().to_str().unwrap(),
-        "--working_dir",
+        "--output-dir",
         fixture.working_dir().to_str().unwrap(),
     ])
     .unwrap())
@@ -298,7 +298,7 @@ fn clearing_removes_the_temporary_directory() {
         "tysserand-network",
         "--file",
         fixture.config().to_str().unwrap(),
-        "--working_dir",
+        "--output-dir",
         fixture.working_dir().to_str().unwrap(),
     ])
     .unwrap())
@@ -308,7 +308,7 @@ fn clearing_removes_the_temporary_directory() {
     run(Cli::parse_from([
         "mosna",
         "clear-temporary",
-        "--working_dir",
+        "--output-dir",
         fixture.working_dir().to_str().unwrap(),
     ])
     .unwrap())
@@ -326,7 +326,7 @@ fn a_missing_configuration_is_reported_by_path() {
         "assortativity",
         "--file",
         "/nonexistent/configuration.yaml",
-        "--working_dir",
+        "--output-dir",
         fixture.working_dir().to_str().unwrap(),
     ])
     .unwrap())
@@ -352,19 +352,21 @@ fn an_invalid_configuration_surfaces_the_validation_message() {
         "tysserand-network",
         "--file",
         broken.to_str().unwrap(),
-        "--working_dir",
+        "--output-dir",
         fixture.working_dir().to_str().unwrap(),
     ])
     .unwrap())
     .unwrap_err();
 
     assert!(
-        error.to_string().contains("CPU parameter must be int"),
+        error
+            .to_string()
+            .contains("CPU must be an integer of at least 1, or max"),
         "{error}"
     );
 }
 
-/// The report is the last thing a user does with a working directory, and it
+/// The report is the last thing a user does with an output directory, and it
 /// has to describe what the analyses actually left there — the real files, drawn
 /// by the real renderer, not a fixture.
 #[test]
@@ -377,7 +379,7 @@ fn the_report_describes_what_the_analyses_wrote() {
             step,
             "--file",
             fixture.config().to_str().unwrap(),
-            "--working_dir",
+            "--output-dir",
             fixture.working_dir().to_str().unwrap(),
         ])
         .unwrap())
@@ -387,7 +389,7 @@ fn the_report_describes_what_the_analyses_wrote() {
     run(Cli::parse_from([
         "mosna",
         "generate-report",
-        "--working_dir",
+        "--output-dir",
         fixture.working_dir().to_str().unwrap(),
     ])
     .unwrap())
@@ -434,7 +436,7 @@ fn a_report_on_an_empty_directory_is_not_a_failure() {
     run(Cli::parse_from([
         "mosna",
         "generate-report",
-        "--working_dir",
+        "--output-dir",
         dir.path().to_str().unwrap(),
     ])
     .unwrap())

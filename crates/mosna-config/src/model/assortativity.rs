@@ -8,7 +8,7 @@ use crate::value::{get_bool_or, get_int, get_opt_str, get_str};
 /// Where the reconstructed networks are read from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NetworkDirectory {
-    /// `temp/net_dir_mosna` under the working directory, always parquet.
+    /// `temp/net_dir_mosna` under the output directory, always parquet.
     Default,
     /// A user-supplied directory, read with the configured extension.
     Custom(String),

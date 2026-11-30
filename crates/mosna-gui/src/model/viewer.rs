@@ -34,7 +34,7 @@ const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg"];
 /// Every niche run writes the same three figures — `cluster_labels`,
 /// `Niches_Histogram`, `Niches_Aggregated_Composition_total` — into a directory
 /// named after the run. The gallery labelled each tab with the file stem alone,
-/// so a working directory holding a dozen runs offered a dozen identical tabs
+/// so an output directory holding a dozen runs offered a dozen identical tabs
 /// and no way to tell which run any of them belonged to. Comparing runs is the
 /// reason the numbering exists, and the gallery was the one place it did not
 /// appear.
@@ -116,7 +116,7 @@ fn chunks(name: &str) -> Vec<Chunk> {
     chunks
 }
 
-/// Gather every figure under a working directory.
+/// Gather every figure under an output directory.
 ///
 /// # One corrected path
 ///

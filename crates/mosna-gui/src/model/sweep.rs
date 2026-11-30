@@ -396,7 +396,9 @@ impl Plan {
 /// disagree about what is expensive.
 pub fn stage_of(key: &str) -> Stage {
     match key {
-        "order" | "stat_funcs" | "n_variable_features" => Stage::Aggregation,
+        "order" | "stat_funcs" | "select_nb_of_most_variable_features" | "n_variable_features" => {
+            Stage::Aggregation
+        }
         "reducer_type" | "n_neighbors" | "dim_clust" | "min_dist" | "metric" | "umap_mode"
         | "n_pcs" => Stage::Reduction,
         _ => Stage::Clustering,

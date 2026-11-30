@@ -70,7 +70,7 @@ fn workspace() -> (tempfile::TempDir, PathBuf, RawConfig) {
 
     let mut config = RawConfig::from_yaml_str(include_str!("sweep_e2e_config.yaml")).unwrap();
     // `Nodes directory: raw` is read beside the configuration, as the command
-    // line reads it — never under the working directory.
+    // line reads it — never under the output directory.
     config.resolve_input_paths(&root);
     (dir, root, config)
 }

@@ -57,7 +57,9 @@ def legend_fits(count: int) -> bool:
 LEGEND_SHARE = 0.30
 
 
-def with_room_for_a_legend(low: float, high: float) -> tuple[float, float]:
+def with_room_for_a_legend(
+    low: float, high: float, share: float = LEGEND_SHARE
+) -> tuple[float, float]:
     """Widen `[low, high]` so a legend has somewhere to go.
 
     A span of zero — every cell at the same coordinate, one sample — would
@@ -67,7 +69,36 @@ def with_room_for_a_legend(low: float, high: float) -> tuple[float, float]:
     span = high - low
     if span <= 0.0:
         span = max(abs(high), 1.0)
-    return (low, high + span * LEGEND_SHARE)
+    return (low, high + span * share)
+
+
+#: Widest a figure sized from its data is made, in pixels.
+MAX_WIDTH = 4200
+
+
+def width_for_data(
+    span_x: float,
+    span_y: float,
+    height: int,
+    *,
+    legend: bool,
+    minimum: int,
+    share: float = LEGEND_SHARE,
+) -> int:
+    """A width that gives the data its own proportions at `height`.
+
+    The axes are not locked to one scale, so a canvas narrower than the data
+    squeezes it: a tissue section twice as wide as it is tall, drawn on a
+    near-square canvas whose right third is kept for the legend, came out
+    pressed together. The plotting area gets `span_x / span_y` times its
+    height, the legend its reserve on top, and the margins a little more —
+    never narrower than `minimum`, never wider than [`MAX_WIDTH`].
+    """
+    aspect = span_x / span_y if span_y > 0 and span_x > 0 else 1.0
+    reserve = 1.0 + share if legend else 1.0
+    # Title, axis labels and padding take roughly a tenth of each side.
+    width = height * 0.9 * aspect * reserve / 0.9 + height * 0.1
+    return int(min(max(round(width), minimum), MAX_WIDTH))
 
 
 def size(spec, width: int = DEFAULT_WIDTH, height: int = DEFAULT_HEIGHT) -> dict[str, int]:

@@ -280,14 +280,14 @@ fn getting_started() -> Chapter {
                 ],
             },
             Section {
-                id: "working-directory",
+                id: "output-directory",
                 title: T::new(
-                    "Start-up and working directory",
-                    "Démarrage et répertoire de travail",
+                    "Start-up and output directory",
+                    "Démarrage et répertoire de sortie",
                 ),
                 blocks: vec![
                     Block::Paragraph(T::new(
-                        "On launch you must choose a folder. Without a working directory the \
+                        "On launch you must choose a folder. Without an output directory the \
                          interface stays disabled.",
                         "Au démarrage, vous devez choisir un dossier. Sans répertoire de \
                          travail, l'interface reste désactivée.",
@@ -363,11 +363,11 @@ fn getting_started() -> Chapter {
                     Block::Paragraph(T::new(
                         "Press 'Refresh Nodes' to list your raw files, and 'Refresh Networks' \
                          to list reconstructed networks. Nothing is read before you do: \
-                         choosing the working directory lists no file, and a network is only \
+                         choosing the output directory lists no file, and a network is only \
                          listed until you choose it in the Network tab.",
                         "Appuyez sur « Refresh Nodes » pour lister vos fichiers bruts, et sur \
                          « Refresh Networks » pour lister les réseaux reconstruits. Rien n'est \
-                         lu avant : choisir le répertoire de travail ne liste aucun fichier, et \
+                         lu avant : choisir le répertoire de sortie ne liste aucun fichier, et \
                          un réseau n'est que listé tant que vous ne le choisissez pas dans \
                          l'onglet Network.",
                     )),
@@ -569,7 +569,7 @@ fn workflow() -> Chapter {
                         lines: vec![
                             "mosna sensitivity-analysis --log sensitivity_plan.log --plan-only",
                             "mosna sensitivity-analysis --log sensitivity_plan.log",
-                            "mosna sensitivity-analysis --log sensitivity_plan.log --working_dir /scratch/run",
+                            "mosna sensitivity-analysis --log sensitivity_plan.log --output-dir /scratch/run",
                         ],
                     },
                     Block::Callout {
@@ -591,16 +591,16 @@ fn workflow() -> Chapter {
                 title: T::new("How the analysis is organised", "Organisation de l'analyse"),
                 blocks: vec![
                     Block::Paragraph(T::new(
-                        "Your working directory is also your saving directory. Each step \
+                        "Your output directory is also your saving directory. Each step \
                          writes into it, and the next step reads what the previous one wrote.",
-                        "Votre répertoire de travail est aussi votre répertoire de sauvegarde. \
+                        "Votre répertoire de sortie est aussi votre répertoire de sauvegarde. \
                          Chaque étape y écrit, et l'étape suivante lit ce que la précédente a \
                          écrit.",
                     )),
                     Block::Code {
                         caption: T::new(
-                            "What lands in the working directory",
-                            "Ce qui atterrit dans le répertoire de travail",
+                            "What lands in the output directory",
+                            "Ce qui atterrit dans le répertoire de sortie",
                         ),
                         lines: vec![
                             "temp/net_dir_mosna/      nodes_*.parquet, edges_*.parquet",
@@ -622,7 +622,7 @@ fn workflow() -> Chapter {
                     )),
                     Block::List(vec![
                         T::new(
-                            "Generate report — walks the working directory and writes \
+                            "Generate report — walks the output directory and writes \
                              report.html next to the results. One tab per analysis; inside \
                              each, the figures about the whole cohort first and then one \
                              patient at a time; and a box at the top that filters everything \
@@ -631,7 +631,7 @@ fn workflow() -> Chapter {
                              inside it zooms and pans as it does anywhere else. Press it as \
                              often as you like: it replaces the previous report rather than \
                              adding to it.",
-                            "Generate report — parcourt le répertoire de travail et écrit \
+                            "Generate report — parcourt le répertoire de sortie et écrit \
                              report.html à côté des résultats. Un onglet par analyse ; dans \
                              chacun, d'abord les figures qui portent sur toute la cohorte, \
                              puis un patient à la fois ; et en haut un champ qui filtre le \
@@ -695,12 +695,6 @@ fn workflow() -> Chapter {
 // ---------------------------------------------------------------------------
 
 fn parameters() -> Chapter {
-    let headers = [
-        T::new("Parameter", "Paramètre"),
-        T::new("Type", "Type"),
-        T::new("Description", "Description"),
-    ];
-
     Chapter {
         id: "parameters",
         title: T::new("Parameters", "Paramètres"),
@@ -710,60 +704,67 @@ fn parameters() -> Chapter {
                 title: T::new("Shared parameters", "Paramètres communs"),
                 blocks: vec![
                     Block::Paragraph(T::new(
-                        "These five live in the Browser panel and are shared by all three \
-                         steps, so the steps always agree on how your files are named.",
+                        "These five live in the Browser panel and are shared by the three \
+                         steps, so they always agree on how your files are named.",
                         "Ces cinq paramètres se trouvent dans le panneau Browser et sont \
-                         partagés par les trois étapes, afin qu'elles s'accordent toujours sur \
-                         le nommage de vos fichiers.",
+                         partagés par les trois étapes, qui s'accordent ainsi toujours sur le \
+                         nommage de vos fichiers.",
                     )),
-                    Block::Table {
-                        headers,
-                        rows: vec![
-                            Row::new(
-                                "Nodes directory",
-                                "string",
-                                T::new(
-                                    "Folder holding your spatial data.",
-                                    "Dossier contenant vos données spatiales.",
-                                ),
+                    Block::Parameters(vec![
+                        Row::new(
+                            "Nodes directory",
+                            "string",
+                            T::new("Folder holding your spatial data.", "Dossier de vos données spatiales."),
+                        ),
+                        Row::new(
+                            "Network directory",
+                            "string",
+                            T::new("Folder holding the nodes and edges.", "Dossier des noeuds et des arêtes."),
+                        )
+                        .details(T::new(
+                            "Leave on Default to use what step 1 produced in the output directory.",
+                            "Laissez sur Default pour utiliser ce que l'étape 1 a produit dans le \
+                             répertoire de sortie.",
+                        )),
+                        Row::new(
+                            "Patient column name",
+                            "string",
+                            T::new(
+                                "First level of division, for example patient.",
+                                "Premier niveau de découpage, par exemple patient.",
                             ),
-                            Row::new(
-                                "Network directory",
-                                "string",
-                                T::new(
-                                    "Folder holding your nodes and edges. Leave on Default to use \
-                                 what step 1 produced.",
-                                    "Dossier contenant vos noeuds et arêtes. Laissez sur Default \
-                                 pour utiliser ce qu'a produit l'étape 1.",
-                                ),
+                        )
+                        .details(T::new(
+                            "It is also the prefix of the file names: patient-1_…",
+                            "C'est aussi le préfixe des noms de fichiers : patient-1_…",
+                        )),
+                        Row::new(
+                            "Sample column name",
+                            "string or empty",
+                            T::new(
+                                "Second level of division, if there is one.",
+                                "Second niveau de découpage, s'il existe.",
                             ),
-                            Row::new(
-                                "Patient column name",
-                                "string",
-                                T::new(
-                                    "Name of the first level of division, for example 'patient'.",
-                                    "Nom du premier niveau de découpage, par exemple « patient ».",
-                                ),
+                        )
+                        .details(T::new(
+                            "Leave empty when each patient has a single sample.",
+                            "Laissez vide quand chaque patient n'a qu'un échantillon.",
+                        )),
+                        Row::new(
+                            "Extension",
+                            "string",
+                            T::new("Format of the input files.", "Format des fichiers d'entrée."),
+                        )
+                        .option("csv", T::new("Comma-separated text.", "Texte séparé par des virgules."))
+                        .option("tsv", T::new("Tab-separated text.", "Texte séparé par des tabulations."))
+                        .option(
+                            "parquet",
+                            T::new(
+                                "Columnar binary format: the fastest to read.",
+                                "Format binaire en colonnes : le plus rapide à lire.",
                             ),
-                            Row::new(
-                                "Sample column name",
-                                "string",
-                                T::new(
-                                    "Name of the second level, if there is one. Leave empty \
-                                 otherwise.",
-                                    "Nom du second niveau, s'il existe. Laissez vide sinon.",
-                                ),
-                            ),
-                            Row::new(
-                                "Extension",
-                                "string",
-                                T::new(
-                                    "File format of your input: csv, tsv or parquet.",
-                                    "Format de vos fichiers d'entrée : csv, tsv ou parquet.",
-                                ),
-                            ),
-                        ],
-                    },
+                        ),
+                    ]),
                 ],
             },
             Section {
@@ -771,234 +772,202 @@ fn parameters() -> Chapter {
                 title: T::new("Step 1 — Tysserand", "Étape 1 — Tysserand"),
                 blocks: vec![
                     Block::Paragraph(T::new(
-                        "Each sample's network is built in three moves. The cells are joined \
-                         by a Delaunay triangulation; the edges that are long for the cells \
-                         they join are trimmed; then any cell left with fewer than Min \
-                         neighbors edges is reconnected. The triangulation is always the \
-                         starting point: Edges method only chooses how that last \
-                         reconnection is done.",
-                        "Le réseau de chaque échantillon se construit en trois temps. Les \
-                         cellules sont reliées par une triangulation de Delaunay ; les arêtes \
-                         trop longues pour les cellules qu'elles relient sont coupées ; puis \
-                         toute cellule qui garde moins de Min neighbors arêtes est \
-                         reconnectée. La triangulation est toujours le point de départ : Edges \
-                         method ne choisit que la façon de faire cette dernière reconnexion.",
+                        "Each network is built in three moves: a Delaunay triangulation joins \
+                         the cells, the edges that are long for the cells they join are \
+                         trimmed, then any cell left with fewer than Min neighbors edges is \
+                         reconnected. Edges method only chooses how that last reconnection is \
+                         done.",
+                        "Chaque réseau se construit en trois temps : une triangulation de \
+                         Delaunay relie les cellules, les arêtes trop longues pour les cellules \
+                         qu'elles relient sont coupées, puis toute cellule qui garde moins de \
+                         Min neighbors arêtes est reconnectée. Edges method ne choisit que la \
+                         façon de faire cette dernière reconnexion.",
                     )),
-                    Block::Table {
-                        headers,
-                        rows: vec![
-                            Row::new(
-                                "X coordinates column",
-                                "string",
-                                T::new(
-                                    "Column holding the X spatial coordinate.",
-                                    "Colonne contenant la coordonnée spatiale X.",
-                                ),
+                    Block::Parameters(vec![
+                        Row::new(
+                            "X coordinates column",
+                            "string",
+                            T::new("Column of the X coordinate.", "Colonne de la coordonnée X."),
+                        ),
+                        Row::new(
+                            "Y coordinates column",
+                            "string",
+                            T::new("Column of the Y coordinate.", "Colonne de la coordonnée Y."),
+                        ),
+                        Row::new(
+                            "Phenotype column",
+                            "string",
+                            T::new("Column of each cell's phenotype.", "Colonne du phénotype de chaque cellule."),
+                        )
+                        .details(T::new(
+                            "Used to colour the networks drawn for each sample.",
+                            "Sert à colorer les réseaux tracés pour chaque échantillon.",
+                        )),
+                        Row::new(
+                            "Edges method",
+                            "string",
+                            T::new(
+                                "How cells left with too few neighbours are reconnected.",
+                                "Comment sont reconnectées les cellules qui gardent trop peu de voisins.",
                             ),
-                            Row::new(
-                                "Y coordinates column",
-                                "string",
-                                T::new(
-                                    "Column holding the Y spatial coordinate.",
-                                    "Colonne contenant la coordonnée spatiale Y.",
-                                ),
+                        )
+                        .option(
+                            "delaunay",
+                            T::new(
+                                "Gives them back their shortest edges of the untrimmed \
+                                 triangulation, and shows the Delaunay trimming box.",
+                                "Leur rend leurs arêtes les plus courtes de la triangulation non \
+                                 coupée, et affiche le bloc Delaunay trimming.",
                             ),
-                            Row::new(
-                                "Phenotype column",
-                                "string",
-                                T::new(
-                                    "Column giving the phenotype of each cell.",
-                                    "Colonne donnant le phénotype de chaque cellule.",
-                                ),
+                        )
+                        .option(
+                            "knn",
+                            T::new(
+                                "Joins them to their nearest neighbours. The trimming box is \
+                                 hidden, but its values still apply.",
+                                "Les relie à leurs plus proches voisines. Le bloc de coupe est \
+                                 masqué, mais ses valeurs s'appliquent toujours.",
                             ),
-                            Row::new(
-                                "Edges method",
-                                "string",
-                                T::new(
-                                    "How cells left with too few neighbours after trimming are \
-                                 reconnected. delaunay gives them back their shortest edges of \
-                                 the untrimmed triangulation, and shows the Delaunay trimming \
-                                 box below; knn joins them to their nearest neighbours.",
-                                    "Comment sont reconnectées les cellules qui gardent trop peu \
-                                 de voisins après la coupe. delaunay leur rend leurs arêtes les \
-                                 plus courtes de la triangulation non coupée, et affiche le bloc \
-                                 Delaunay trimming en dessous ; knn les relie à leurs plus \
-                                 proches voisines.",
-                                ),
+                        ),
+                        Row::new(
+                            "Min neighbors",
+                            "int",
+                            T::new(
+                                "Neighbours each cell keeps after trimming.",
+                                "Voisins que chaque cellule garde après la coupe.",
                             ),
-                            Row::new(
-                                "Min neighbors",
-                                "int",
-                                T::new(
-                                    "Minimum number of neighbours each cell must keep. Cells left \
-                                 below it after trimming are reconnected, whichever Edges method \
-                                 is chosen. A cell the triangulation cannot give that many \
-                                 neighbours — a corner of the tissue — is left as it is.",
-                                    "Nombre minimal de voisins que chaque cellule doit conserver. \
-                                 Les cellules en dessous après la coupe sont reconnectées, quelle \
-                                 que soit la méthode choisie dans Edges method. Une cellule à qui \
-                                 la triangulation ne peut pas donner autant de voisins (un coin \
-                                 du tissu) est laissée telle quelle.",
-                                ),
+                        )
+                        .details(T::new(
+                            "Cells below it are reconnected, whatever Edges method says. A cell \
+                             the triangulation cannot give that many neighbours, a corner of the \
+                             tissue, is left as it is.",
+                            "Les cellules en dessous sont reconnectées, quelle que soit Edges \
+                             method. Une cellule à qui la triangulation ne peut pas donner autant \
+                             de voisins, un coin du tissu, est laissée telle quelle.",
+                        )),
+                        Row::new(
+                            "CPU",
+                            "int or max",
+                            T::new("Samples built at the same time.", "Échantillons construits en même temps."),
+                        )
+                        .option(
+                            "1 … cores",
+                            T::new(
+                                "That many at once, capped by the number of samples.",
+                                "Autant à la fois, plafonné par le nombre d'échantillons.",
                             ),
-                            Row::new(
-                                "CPU",
-                                "int",
-                                T::new(
-                                    "How many cores to use. Capped by the machine and by the \
-                                 number of samples.",
-                                    "Nombre de coeurs à utiliser. Plafonné par la machine et par \
-                                 le nombre d'échantillons.",
-                                ),
-                            ),
-                        ],
-                    },
+                        )
+                        .option(
+                            "max",
+                            T::new("Every core: the default.", "Tous les coeurs : le défaut."),
+                        )
+                        .details(T::new(
+                            "The networks do not depend on it, only the time does. The run log \
+                             says how many CPU were used.",
+                            "Les réseaux n'en dépendent pas, seul le temps change. Le journal du \
+                             run indique combien de CPU ont été utilisés.",
+                        )),
+                    ]),
                     Block::Heading(T::new("Delaunay trimming", "Coupe des arêtes de Delaunay")),
                     Block::Paragraph(T::new(
-                        "A triangulation joins every cell to something, including across \
-                         empty space and along the edge of the tissue, where it draws long \
-                         edges between cells that are not neighbours. The trimming removes \
-                         them cell by cell. For each cell, its reference length is its n-th \
-                         shortest edge (Trim number of edges); every edge of that cell longer \
-                         than Trim distance ratio × that length, and longer than Trim min \
-                         distance, is removed. Because the threshold is measured on each \
-                         cell's own neighbourhood, an edge that is too long in a dense region \
-                         can be kept at the same length in a sparse one. Trim distance can \
-                         then add a single cut-off for the whole sample on top of it.",
-                        "Une triangulation relie chaque cellule à quelque chose, y compris à \
-                         travers les zones vides et le long du bord du tissu, où elle trace de \
-                         longues arêtes entre des cellules qui ne sont pas voisines. La coupe \
-                         les retire cellule par cellule. Pour chaque cellule, la longueur de \
+                        "The triangulation also draws long edges across empty space and along \
+                         the border of the tissue. For each cell, its reference length is its \
+                         n-th shortest edge (Trim number of edges); every edge of that cell \
+                         longer than Trim distance ratio × that length, and longer than Trim \
+                         min distance, is removed. Example with the defaults: edges of 8, 10, \
+                         11, 14, 25 and 40 give a threshold of 2 × 11 = 22, so 25 and 40 go.",
+                        "La triangulation trace aussi de longues arêtes à travers les zones \
+                         vides et le long du bord du tissu. Pour chaque cellule, la longueur de \
                          référence est sa n-ième arête la plus courte (Trim number of edges) ; \
                          toute arête de cette cellule plus longue que Trim distance ratio × \
                          cette longueur, et plus longue que Trim min distance, est retirée. \
-                         Comme le seuil est mesuré sur le voisinage propre de chaque cellule, \
-                         une arête trop longue dans une région dense peut être conservée à la \
-                         même longueur dans une région clairsemée. Trim distance peut ensuite \
-                         y ajouter un seuil unique pour tout l'échantillon.",
+                         Exemple avec les défauts : des arêtes de 8, 10, 11, 14, 25 et 40 donnent \
+                         un seuil de 2 × 11 = 22, donc 25 et 40 partent.",
                     )),
-                    Block::Paragraph(T::new(
-                        "Example: a cell whose edges measure 8, 10, 11, 14, 25 and 40, with \
-                         the defaults. Its third shortest edge is 11, so the threshold is 2 × \
-                         11 = 22: the edges of 25 and 40 are removed and the other four are \
-                         kept.",
-                        "Exemple : une cellule dont les arêtes mesurent 8, 10, 11, 14, 25 et \
-                         40, avec les valeurs par défaut. Sa troisième arête la plus courte \
-                         mesure 11, le seuil vaut donc 2 × 11 = 22 : les arêtes de 25 et 40 \
-                         sont retirées, les quatre autres sont conservées.",
-                    )),
-                    Block::Table {
-                        headers,
-                        rows: vec![
-                            Row::new(
-                                "Trim distance ratio",
-                                "float",
-                                T::new(
-                                    "How much longer than the cell's reference edge an edge may \
-                                 be before it is removed. Default 2. The most influential of the \
-                                 three: lower removes more edges, higher keeps more, and from \
-                                 about 5 almost nothing is removed. Below 1 even the reference \
-                                 edge is cut. Must be greater than 0.",
-                                    "De combien une arête peut dépasser l'arête de référence de la \
-                                 cellule avant d'être retirée. Défaut 2. C'est le plus influent \
-                                 des trois : plus bas retire plus d'arêtes, plus haut en garde \
-                                 davantage, et à partir de 5 environ presque rien n'est retiré. \
-                                 En dessous de 1, même l'arête de référence est coupée. Doit être \
-                                 supérieur à 0.",
-                                ),
+                    Block::Parameters(vec![
+                        Row::new(
+                            "Trim distance ratio",
+                            "float",
+                            T::new(
+                                "How much longer than the reference edge an edge may be.",
+                                "De combien une arête peut dépasser l'arête de référence.",
                             ),
-                            Row::new(
-                                "Trim number of edges",
-                                "int",
-                                T::new(
-                                    "Which of the cell's shortest edges sets its reference \
-                                 length: 3 means the third shortest. Default 3, at least 1. A \
-                                 cell with this many edges or fewer is never trimmed. 1 measures \
-                                 against the closest neighbour alone and cuts hard; 2 is already \
-                                 much stricter than 3. Keeping it equal to Min neighbors avoids \
-                                 cutting edges only to reconnect them afterwards.",
-                                    "Laquelle des arêtes les plus courtes de la cellule fixe sa \
-                                 longueur de référence : 3 signifie la troisième plus courte. \
-                                 Défaut 3, au moins 1. Une cellule qui a ce nombre d'arêtes ou \
-                                 moins n'est jamais coupée. 1 mesure par rapport au seul voisin \
-                                 le plus proche et coupe fort ; 2 est déjà bien plus strict que \
-                                 3. Le garder égal à Min neighbors évite de couper des arêtes \
-                                 pour les reconnecter ensuite.",
-                                ),
+                        )
+                        .details(T::new(
+                            "Default 2, greater than 0. The most influential of the four: lower \
+                             cuts more, from about 5 almost nothing is cut, below 1 even the \
+                             reference edge goes.",
+                            "Défaut 2, supérieur à 0. Le plus influent des quatre : plus bas coupe \
+                             davantage, vers 5 presque rien n'est coupé, sous 1 même l'arête de \
+                             référence part.",
+                        )),
+                        Row::new(
+                            "Trim number of edges",
+                            "int",
+                            T::new(
+                                "Which shortest edge is the reference: the n-th.",
+                                "Quelle arête la plus courte sert de référence : la n-ième.",
                             ),
-                            Row::new(
-                                "Trim min distance",
-                                "float",
-                                T::new(
-                                    "Edges shorter than this are never removed, whatever the \
-                                 ratio says. In the unit of your coordinates — micrometres or \
-                                 pixels — so the same value means different things from one \
-                                 dataset to another; compare it with a typical distance between \
-                                 neighbouring cells. Default 0: no floor. Must be 0 or more.",
-                                    "Les arêtes plus courtes que cette valeur ne sont jamais \
-                                 retirées, quel que soit le ratio. Elle s'exprime dans l'unité de \
-                                 vos coordonnées (micromètres ou pixels) : une même valeur n'a \
-                                 donc pas le même sens d'un jeu de données à l'autre ; \
-                                 comparez-la à la distance habituelle entre deux cellules \
-                                 voisines. Défaut 0 : pas de plancher. Doit être positive ou \
-                                 nulle.",
-                                ),
+                        )
+                        .details(T::new(
+                            "Default 3, at least 1. A cell with this many edges or fewer is never \
+                             trimmed. 1 cuts hard; keeping it equal to Min neighbors avoids \
+                             cutting edges only to reconnect them.",
+                            "Défaut 3, au moins 1. Une cellule qui a ce nombre d'arêtes ou moins \
+                             n'est jamais coupée. 1 coupe fort ; l'égaler à Min neighbors évite de \
+                             couper des arêtes pour les reconnecter ensuite.",
+                        )),
+                        Row::new(
+                            "Trim min distance",
+                            "float",
+                            T::new(
+                                "Edges shorter than this are never cut.",
+                                "Les arêtes plus courtes ne sont jamais coupées.",
                             ),
-                            Row::new(
-                                "Trim distance",
-                                "float or null",
-                                T::new(
-                                    "A single cut-off for the whole sample, applied after the \
-                                 per-cell trimming: every remaining edge at or above this length \
-                                 is removed, wherever it is. This is tysserand's trim_dist. In \
-                                 the unit of your coordinates, like Trim min distance. Empty or \
-                                 null (the default) means no cut-off; false is accepted too. It \
-                                 only changes anything where every edge of a cell is long — sparse \
-                                 regions, holes, the border of the tissue — since elsewhere the \
-                                 per-cell rule has already removed such edges. Must be greater \
-                                 than 0.",
-                                    "Un seuil unique pour tout l'échantillon, appliqué après la \
-                                 coupe par cellule : toute arête restante de longueur supérieure \
-                                 ou égale à cette valeur est retirée, où qu'elle soit. C'est le \
-                                 trim_dist de tysserand. Il s'exprime dans l'unité de vos \
-                                 coordonnées, comme Trim min distance. Vide ou null (le défaut) : \
-                                 pas de seuil ; false est aussi accepté. Il ne change quelque \
-                                 chose que là où toutes les arêtes d'une cellule sont longues \
-                                 (régions clairsemées, trous, bord du tissu), car ailleurs la \
-                                 coupe par cellule a déjà retiré ces arêtes. Doit être supérieur \
-                                 à 0.",
-                                ),
+                        )
+                        .details(T::new(
+                            "Default 0, no floor. In the unit of your coordinates, micrometres or \
+                             pixels: compare it with a typical distance between neighbours.",
+                            "Défaut 0, pas de plancher. Dans l'unité de vos coordonnées, \
+                             micromètres ou pixels : comparez-la à la distance habituelle entre \
+                             voisines.",
+                        )),
+                        Row::new(
+                            "Trim distance",
+                            "float or empty",
+                            T::new(
+                                "One cut-off for the whole sample, after the per-cell trimming.",
+                                "Un seuil unique pour tout l'échantillon, après la coupe par cellule.",
                             ),
-                        ],
-                    },
+                        )
+                        .details(T::new(
+                            "Every edge at or above it is removed. Empty, the default, means none \
+                             (tysserand's trim_dist). It only matters where every edge of a cell \
+                             is long: holes, sparse regions, the border.",
+                            "Toute arête de longueur supérieure ou égale est retirée. Vide, le \
+                             défaut, signifie aucun seuil (le trim_dist de tysserand). Il ne \
+                             change quelque chose que là où toutes les arêtes d'une cellule sont \
+                             longues : trous, zones clairsemées, bord.",
+                        )),
+                    ]),
                     Block::Callout {
                         kind: CalloutKind::Note,
                         text: T::new(
-                            "The defaults — 2, 3, 0 and no Trim distance — are those of \
-                             tysserand 0.6.0, so they build the same networks as MOSNA in Python. \
-                             A configuration that does not mention these settings uses them too. The box is \
-                             only shown while Edges method is delaunay; with knn it is hidden, \
-                             but the triangulation is still trimmed with the values it holds.",
-                            "Les valeurs par défaut (2, 3, 0 et pas de Trim distance) sont \
-                             celles de tysserand 0.6.0 : elles construisent les mêmes réseaux que \
-                             MOSNA en Python. Une configuration qui ne mentionne pas ces réglages \
-                             les utilise aussi. Le bloc n'est affiché que lorsque Edges method vaut \
-                             delaunay ; avec knn il est masqué, mais la triangulation est \
-                             toujours coupée avec les valeurs qu'il contient.",
+                            "The defaults, 2, 3, 0 and no Trim distance, are those of tysserand \
+                             0.6.0: they build the same networks as MOSNA in Python.",
+                            "Les défauts, 2, 3, 0 et pas de Trim distance, sont ceux de tysserand \
+                             0.6.0 : ils construisent les mêmes réseaux que MOSNA en Python.",
                         ),
                     },
                     Block::Callout {
                         kind: CalloutKind::Tip,
                         text: T::new(
-                            "Trimming harder leaves more cells isolated, and Min neighbors then \
-                             reconnects them: the two pull in opposite directions. When \
-                             tuning, change one setting at a time and look at the network \
-                             drawn for a sample before running the whole cohort.",
-                            "Couper plus fort laisse davantage de cellules isolées, que Min \
-                             neighbors reconnecte ensuite : les deux réglages tirent en sens \
-                             contraire. Pour les ajuster, changez un réglage à la fois et \
-                             regardez le réseau tracé pour un échantillon avant de lancer toute \
-                             la cohorte.",
+                            "Trimming harder isolates more cells, which Min neighbors then \
+                             reconnects. Change one setting at a time and look at one sample's \
+                             network before running the cohort.",
+                            "Couper plus fort isole plus de cellules, que Min neighbors reconnecte \
+                             ensuite. Changez un réglage à la fois et regardez le réseau d'un \
+                             échantillon avant de lancer la cohorte.",
                         ),
                     },
                 ],
@@ -1006,263 +975,473 @@ fn parameters() -> Chapter {
             Section {
                 id: "parameters-assortativity",
                 title: T::new("Step 2 — Assortativity", "Étape 2 — Assortativité"),
-                blocks: vec![Block::Table {
-                    headers,
-                    rows: vec![
-                        Row::new(
-                            "Phenotype column",
-                            "string",
-                            T::new(
-                                "Column giving the phenotype of each cell.",
-                                "Colonne donnant le phénotype de chaque cellule.",
-                            ),
+                blocks: vec![Block::Parameters(vec![
+                    Row::new(
+                        "Phenotype column",
+                        "string",
+                        T::new("Column of each cell's phenotype.", "Colonne du phénotype de chaque cellule."),
+                    ),
+                    Row::new(
+                        "Index",
+                        "string",
+                        T::new("Column identifying each cell.", "Colonne identifiant chaque cellule."),
+                    )
+                    .details(T::new(
+                        "Leave on index to use the row order.",
+                        "Laissez sur index pour utiliser l'ordre des lignes.",
+                    )),
+                    Row::new(
+                        "Number of shuffle",
+                        "int",
+                        T::new(
+                            "Randomisations building the null distribution.",
+                            "Permutations construisant la distribution nulle.",
                         ),
-                        Row::new(
-                            "Index",
-                            "string",
-                            T::new(
-                                "Column identifying each cell. Leave on 'index' to use row order.",
-                                "Colonne identifiant chaque cellule. Laissez sur « index » pour \
-                             utiliser l'ordre des lignes.",
-                            ),
+                    )
+                    .details(T::new(
+                        "More is more precise and slower.",
+                        "Davantage est plus précis et plus lent.",
+                    )),
+                    Row::new(
+                        "Randomization diagnostic",
+                        "bool",
+                        T::new(
+                            "Estimate the duration instead of running the analysis.",
+                            "Estimer la durée au lieu de lancer l'analyse.",
                         ),
-                        Row::new(
-                            "Number of shuffle",
-                            "int",
-                            T::new(
-                                "How many randomisations build the null distribution. More is \
-                             more precise and slower.",
-                                "Nombre de permutations construisant la distribution nulle. \
-                             Davantage est plus précis et plus lent.",
-                            ),
+                    )
+                    .option(
+                        "True",
+                        T::new(
+                            "A short timing probe, to see how long the real run will take.",
+                            "Une brève mesure de temps, pour savoir combien durera le vrai calcul.",
                         ),
-                        Row::new(
-                            "Randomization diagnostic",
-                            "bool",
-                            T::new(
-                                "Run a short timing probe instead of the full analysis, to \
-                             estimate how long the real run will take.",
-                                "Lance une brève mesure de temps au lieu de l'analyse complète, \
-                             pour estimer la durée du vrai calcul.",
-                            ),
-                        ),
-                    ],
-                }],
+                    )
+                    .option("False", T::new("The full analysis.", "L'analyse complète.")),
+                ])],
             },
             Section {
                 id: "parameters-niches",
                 title: T::new("Step 3 — Niche Analysis", "Étape 3 — Analyse de niches"),
                 blocks: vec![
-                    Block::Table {
-                        headers,
-                        rows: vec![
-                            Row::new("Phenotype column", "string", T::new(
-                                "Column giving the phenotype of each cell, used to describe \
-                                 what each niche is made of.",
-                                "Colonne donnant le phénotype de chaque cellule, utilisée pour \
-                                 décrire la composition de chaque niche.")),
-                            Row::new("Column to aggregate", "string or list", T::new(
-                                "Column or columns aggregated over each neighbourhood. One \
-                                 categorical column is one-hot encoded; several numeric \
-                                 columns are used as they are.",
-                                "Colonne ou colonnes agrégées sur chaque voisinage. Une seule \
-                                 colonne catégorielle est encodée en indicatrices ; plusieurs \
-                                 colonnes numériques sont utilisées telles quelles.")),
-                            Row::new("Processing method", "string", T::new(
-                                "Whether niches are called once over the pooled cohort, or \
-                                 independently per sample.",
-                                "Si les niches sont déterminées une fois sur la cohorte \
-                                 entière, ou indépendamment par échantillon.")),
-                            Row::new("Niches method", "string", T::new(
-                                "How neighbourhood features are computed. NAS aggregates the \
-                                 attributes of each cell's neighbours.",
-                                "Comment les caractéristiques de voisinage sont calculées. NAS \
-                                 agrège les attributs des voisins de chaque cellule.")),
-                            Row::new("Plot Network", "bool", T::new(
-                                "Redraw each network coloured by niche once the niches are \
-                                 found.",
-                                "Redessine chaque réseau coloré par niche une fois les niches \
-                                 trouvées.")),
-                            Row::new("X coordinates column for niches", "string", T::new(
-                                "X column used for that redraw.",
-                                "Colonne X utilisée pour ce redessin.")),
-                            Row::new("Y coordinates column for niches", "string", T::new(
-                                "Y column used for that redraw.",
-                                "Colonne Y utilisée pour ce redessin.")),
-                        ],
-                    },
-                    Block::Heading(T::new(
-                        "Reduction and clustering",
-                        "Réduction et regroupement",
-                    )),
+                    Block::Parameters(vec![
+                        Row::new(
+                            "Phenotype column",
+                            "string",
+                            T::new(
+                                "Column of each cell's phenotype, to describe the niches.",
+                                "Colonne du phénotype de chaque cellule, pour décrire les niches.",
+                            ),
+                        ),
+                        Row::new(
+                            "Column to aggregate",
+                            "string or list",
+                            T::new(
+                                "Column or columns aggregated over each neighbourhood.",
+                                "Colonne ou colonnes agrégées sur chaque voisinage.",
+                            ),
+                        )
+                        .option(
+                            "one column",
+                            T::new(
+                                "Categorical: one-hot encoded, one feature per phenotype.",
+                                "Catégorielle : encodée en indicatrices, une caractéristique par \
+                                 phénotype.",
+                            ),
+                        )
+                        .option(
+                            "several columns",
+                            T::new(
+                                "Numeric, genes for example: used as they are.",
+                                "Numériques, des gènes par exemple : utilisées telles quelles.",
+                            ),
+                        ),
+                        Row::new(
+                            "Processing method",
+                            "string",
+                            T::new("Where the niches are called.", "Où les niches sont déterminées."),
+                        )
+                        .option(
+                            "Aggregated nodes",
+                            T::new(
+                                "Once, over the pooled cohort: niches comparable across samples.",
+                                "Une fois, sur la cohorte entière : des niches comparables d'un \
+                                 échantillon à l'autre.",
+                            ),
+                        )
+                        .option(
+                            "Per sample",
+                            T::new(
+                                "Independently in each sample.",
+                                "Indépendamment dans chaque échantillon.",
+                            ),
+                        ),
+                        Row::new(
+                            "Niches method",
+                            "string",
+                            T::new(
+                                "How the neighbourhood features are computed.",
+                                "Comment les caractéristiques de voisinage sont calculées.",
+                            ),
+                        )
+                        .option(
+                            "NAS",
+                            T::new(
+                                "Aggregates the attributes of each cell's neighbours.",
+                                "Agrège les attributs des voisins de chaque cellule.",
+                            ),
+                        ),
+                        Row::new(
+                            "Plot Network",
+                            "bool",
+                            T::new(
+                                "Redraw each network coloured by niche.",
+                                "Redessiner chaque réseau coloré par niche.",
+                            ),
+                        ),
+                        Row::new(
+                            "X coordinates column for niches",
+                            "string",
+                            T::new("X column of that redraw.", "Colonne X de ce redessin."),
+                        ),
+                        Row::new(
+                            "Y coordinates column for niches",
+                            "string",
+                            T::new("Y column of that redraw.", "Colonne Y de ce redessin."),
+                        ),
+                    ]),
+                    Block::Heading(T::new("Aggregation", "Agrégation")),
                     Block::Paragraph(T::new(
-                        "These settings appear twice, once for the pooled analysis and once \
-                         for the per-sample one. Parameters an algorithm does not use are \
-                         greyed out.",
-                        "Ces réglages apparaissent deux fois, une pour l'analyse groupée et une \
-                         pour celle par échantillon. Les paramètres qu'un algorithme n'utilise \
-                         pas sont grisés.",
+                        "These settings, and those below, appear twice: once for the pooled \
+                         analysis, once for the per-sample one. A parameter the chosen \
+                         algorithm does not read is greyed out.",
+                        "Ces réglages, et ceux qui suivent, apparaissent deux fois : pour \
+                         l'analyse groupée et pour celle par échantillon. Un paramètre que \
+                         l'algorithme choisi ne lit pas est grisé.",
                     )),
-                    Block::Table {
-                        headers,
-                        rows: vec![
-                            Row::new("order", "string", T::new(
-                                "Neighbourhood order. 1 uses direct neighbours only; higher \
-                                 values reach further through the graph.",
-                                "Ordre de voisinage. 1 n'utilise que les voisins directs ; des \
-                                 valeurs plus élevées portent plus loin dans le graphe.")),
-                            Row::new("stat_funcs", "list", T::new(
-                                "Statistics applied to the aggregated neighbour features.",
-                                "Statistiques appliquées aux caractéristiques agrégées des \
-                                 voisins.")),
-                            Row::new("stat_names", "list", T::new(
-                                "Names given to those statistics in the output columns.",
-                                "Noms donnés à ces statistiques dans les colonnes produites.")),
-                            Row::new("n_variable_features", "int or empty", T::new(
-                                "How many of the aggregated columns are kept before the NAS \
-                                 statistics are taken, ranked as Seurat's FindVariableFeatures \
-                                 (vst) ranks them over the whole cohort: the mean and variance \
-                                 of every column, a loess of log variance on log mean (span \
-                                 0.3), then the variance of the values standardised by that \
-                                 trend and clipped at the square root of the number of cells. \
-                                 Empty keeps every column (the default); Seurat's own default \
-                                 is 2000. Meant for counts, as vst is. Ignored when a single \
-                                 categorical column is aggregated. The selection and its \
-                                 statistics are written under \
-                                 temp/intermediate_files/variable_features.",
-                                "Nombre de colonnes agrégées gardées avant le calcul des \
-                                 statistiques NAS, classées comme le fait FindVariableFeatures \
-                                 (vst) de Seurat sur toute la cohorte : moyenne et variance de \
-                                 chaque colonne, loess du log de la variance sur le log de la \
-                                 moyenne (span 0.3), puis variance des valeurs standardisées par \
-                                 cette tendance et plafonnées à la racine du nombre de cellules. \
-                                 Vide garde toutes les colonnes (par défaut) ; le défaut de \
-                                 Seurat est 2000. Prévu pour des comptes, comme vst. Ignoré \
-                                 quand une seule colonne catégorielle est agrégée. La sélection \
-                                 et ses statistiques sont écrites sous \
-                                 temp/intermediate_files/variable_features.")),
-                            Row::new("reducer_type", "string", T::new(
-                                "Dimensionality reduction applied before clustering: umap, or \
-                                 none to cluster the aggregated features directly. With none, \
-                                 metric, min_dist and dim_clust are ignored and no cluster \
-                                 projection is drawn.",
-                                "Réduction de dimension appliquée avant le regroupement : umap, \
-                                 ou none pour regrouper directement les caractéristiques \
-                                 agrégées. Avec none, metric, min_dist et dim_clust sont \
-                                 ignorés et aucune projection des groupes n'est tracée.")),
-                            Row::new("metric", "string", T::new(
-                                "Distance used to compare neighbourhoods: euclidean, \
-                                 manhattan or cosine.",
-                                "Distance utilisée pour comparer les voisinages : euclidean, \
-                                 manhattan ou cosine.")),
-                            Row::new("n_neighbors", "int", T::new(
-                                "Size of the local neighbourhood UMAP builds, the cell itself \
-                                 included as in umap-learn. Larger values favour global \
-                                 structure.",
-                                "Taille du voisinage local que construit UMAP, la cellule \
-                                 elle-même comprise comme dans umap-learn. Des valeurs \
-                                 élevées favorisent la structure globale.")),
-                            Row::new("min_dist", "float", T::new(
-                                "How tightly points may pack in the projection. Smaller gives \
-                                 tighter groups.",
-                                "À quel point les points peuvent se tasser dans la projection. \
-                                 Plus petit donne des groupes plus serrés.")),
-                            Row::new("umap_mode", "string", T::new(
-                                "Which UMAP implementation is reproduced. umap-learn \
-                                 (default): Python's umap-learn on the features themselves, \
-                                 starting from the spectral layout, its own default. seurat: \
-                                 R Seurat's chain — ScaleData (centre, scale, clip at 10), \
-                                 PCA, then RunUMAP with uwot on the first n_pcs components: \
-                                 Annoy neighbours, ported as RAnnoy (exact below 4096 cells for euclidean), \
-                                 spectral start or scaled PCA when the graph is disconnected, \
-                                 uwot's gradient descent, result centred. Choosing a mode in \
-                                 the interface fills n_neighbors, metric and min_dist with \
-                                 that implementation's defaults: 15, euclidean, 0.1 for \
-                                 umap-learn; 30, cosine, 0.3 for Seurat. Optional: a \
-                                 configuration without it runs with umap-learn. The former \
-                                 init key is ignored. Ignored when reducer_type is none.",
-                                "Implémentation d'UMAP reproduite. umap-learn (par défaut) : \
-                                 umap-learn de Python sur les caractéristiques elles-mêmes, \
-                                 avec la disposition spectrale de départ, son propre défaut. \
-                                 seurat : la chaîne de Seurat sous R — ScaleData (centrage, \
-                                 réduction, plafond à 10), ACP, puis RunUMAP avec uwot sur les \
-                                 n_pcs premières composantes : voisins par Annoy, porté sous le nom RAnnoy (exacts sous \
-                                 4096 cellules en euclidien), départ spectral ou ACP réduite \
-                                 quand le graphe n'est pas connexe, descente de gradient \
-                                 d'uwot, résultat centré. Choisir un mode dans l'interface \
-                                 remplit n_neighbors, metric et min_dist avec les défauts de \
-                                 cette implémentation : 15, euclidean, 0.1 pour umap-learn ; \
-                                 30, cosine, 0.3 pour Seurat. Facultatif : une configuration \
-                                 sans cette clé tourne avec umap-learn. L'ancienne clé init \
-                                 est ignorée. Ignoré quand reducer_type vaut none.")),
-                            Row::new("CPU", "int or max", T::new(
-                                "Threads the reduction runs on: a number from 1 up to the \
-                                 cores of the machine (the default), or max. With a number \
-                                 the embedding does not depend on it, only the time does: \
-                                 umap-learn parallelises the neighbour search and the \
-                                 gradient descent; seurat parallelises ScaleData, the PCA, \
-                                 RAnnoy and the fuzzy graph, and keeps uwot's gradient \
-                                 descent on one thread, its default. max takes every core \
-                                 and, in seurat mode, runs that descent on them too, as uwot \
-                                 does with n_sgd_threads > 1: faster, but the embedding then \
-                                 changes from run to run, and such runs are kept apart from \
-                                 the others. The run log says how many CPU were used. \
-                                 Optional: without it the former section-level CPU, then \
-                                 every core, is used. Ignored when reducer_type is none.",
-                                "Nombre de threads de la réduction : un nombre de 1 au \
-                                 nombre de coeurs de la machine (par défaut), ou max. Avec un \
-                                 nombre, le plongement n'en dépend pas, seul le temps \
-                                 change : umap-learn parallélise la recherche des voisins et \
-                                 la descente de gradient ; seurat parallélise ScaleData, \
-                                 l'ACP, RAnnoy et le graphe flou, et garde la descente de \
-                                 gradient d'uwot sur un thread, son défaut. max prend tous \
-                                 les coeurs et, en mode seurat, y fait aussi tourner cette \
-                                 descente, comme uwot avec n_sgd_threads > 1 : plus rapide, \
-                                 mais le plongement change alors d'un run à l'autre, et ces \
-                                 runs sont rangés à part. Le journal du run indique combien \
-                                 de CPU ont été utilisés. Facultatif : sans lui, l'ancien CPU \
-                                 de la section, puis tous les coeurs, sont utilisés. Ignoré \
-                                 quand reducer_type vaut none.")),
-                            Row::new("n_pcs", "int", T::new(
-                                "Seurat mode only: the number of principal components UMAP is \
-                                 run on, RunUMAP's dims = 1:n_pcs (default 30). Capped at 50 \
-                                 and at the number of features minus one, as RunPCA computes \
-                                 no more. Ignored in umap-learn mode.",
-                                "Mode seurat uniquement : nombre de composantes principales \
-                                 sur lesquelles tourne UMAP, le dims = 1:n_pcs de RunUMAP \
-                                 (30 par défaut). Plafonné à 50 et au nombre de \
-                                 caractéristiques moins un, RunPCA n'en calculant pas plus. \
-                                 Ignoré en mode umap-learn.")),
-                            Row::new("dim_clust", "int", T::new(
-                                "Number of dimensions kept after reduction, for clustering.",
-                                "Nombre de dimensions conservées après réduction, pour le \
-                                 regroupement.")),
-                            Row::new("clusterer_type", "string", T::new(
-                                "Which algorithm calls the niches: gmm, leiden or spectral.",
-                                "Quel algorithme détermine les niches : gmm, leiden ou \
-                                 spectral.")),
-                            Row::new("n_clusters", "int", T::new(
-                                "Number of niches to produce. Used by gmm and spectral.",
-                                "Nombre de niches à produire. Utilisé par gmm et spectral.")),
-                            Row::new("resolution", "float", T::new(
-                                "Granularity of Leiden. Lower gives fewer niches, higher gives \
-                                 more.",
-                                "Granularité de Leiden. Plus bas donne moins de niches, plus \
-                                 haut en donne davantage.")),
-                            Row::new("k_cluster", "int", T::new(
-                                "Neighbours used to build the graph Leiden partitions.",
-                                "Voisins utilisés pour construire le graphe que Leiden \
-                                 partitionne.")),
-                            Row::new("min_cluster_size", "int", T::new(
-                                "Smallest niche HDBSCAN will report.",
-                                "Plus petite niche que HDBSCAN acceptera de signaler.")),
-                            Row::new("normalize", "string", T::new(
-                                "How the niche composition is rescaled before it is plotted. \
-                                 'all' produces one figure per variant.",
-                                "Comment la composition des niches est remise à l'échelle avant \
-                                 tracé. « all » produit une figure par variante.")),
-                        ],
-                    },
+                    Block::Parameters(vec![
+                        Row::new(
+                            "order",
+                            "string",
+                            T::new("Depth of the neighbourhood.", "Profondeur du voisinage."),
+                        )
+                        .option("1", T::new("Direct neighbours.", "Les voisins directs."))
+                        .option(
+                            "2",
+                            T::new(
+                                "Also the neighbours of the neighbours.",
+                                "Aussi les voisins des voisins.",
+                            ),
+                        ),
+                        Row::new(
+                            "stat_funcs",
+                            "string",
+                            T::new(
+                                "Statistics taken over each neighbourhood.",
+                                "Statistiques prises sur chaque voisinage.",
+                            ),
+                        )
+                        .option(
+                            "np.mean,np.std",
+                            T::new(
+                                "Mean and standard deviation: two features per column.",
+                                "Moyenne et écart-type : deux caractéristiques par colonne.",
+                            ),
+                        )
+                        .option(
+                            "np.mean",
+                            T::new("Mean alone: one per column.", "Moyenne seule : une par colonne."),
+                        ),
+                        Row::new(
+                            "stat_names",
+                            "list",
+                            T::new(
+                                "Column suffixes of those statistics.",
+                                "Suffixes des colonnes de ces statistiques.",
+                            ),
+                        )
+                        .details(T::new(
+                            "Filled from stat_funcs, [mean, std] or [mean], and greyed out: it \
+                             names the columns, it does not choose what is computed.",
+                            "Rempli d'après stat_funcs, [mean, std] ou [mean], et grisé : il nomme \
+                             les colonnes, il ne choisit pas ce qui est calculé.",
+                        )),
+                    ]),
+                    Block::Heading(T::new("Reduction", "Réduction")),
+                    Block::Parameters(vec![
+                        Row::new(
+                            "reducer_type",
+                            "string",
+                            T::new("Reduction before clustering.", "Réduction avant le regroupement."),
+                        )
+                        .option(
+                            "umap",
+                            T::new(
+                                "Project the NAS features, then cluster the projection.",
+                                "Projeter les caractéristiques NAS, puis regrouper la projection.",
+                            ),
+                        )
+                        .option(
+                            "none",
+                            T::new(
+                                "Cluster the NAS features as they are. The reduction settings \
+                                 are greyed out and no projection is drawn.",
+                                "Regrouper les caractéristiques NAS telles quelles. Les réglages \
+                                 de réduction sont grisés et aucune projection n'est tracée.",
+                            ),
+                        ),
+                        Row::new(
+                            "umap_mode",
+                            "string",
+                            T::new("Which UMAP is reproduced.", "Quelle UMAP est reproduite."),
+                        )
+                        .option(
+                            "umap-learn",
+                            T::new(
+                                "Python's umap-learn, on the features themselves, from a \
+                                 spectral start. The default. Defaults: 15 neighbours, \
+                                 euclidean, min_dist 0.1.",
+                                "umap-learn de Python, sur les caractéristiques elles-mêmes, \
+                                 depuis un départ spectral. Le défaut. Défauts : 15 voisins, \
+                                 euclidean, min_dist 0.1.",
+                            ),
+                        )
+                        .option(
+                            "seurat",
+                            T::new(
+                                "R Seurat's chain: the variable features, ScaleData (centre, \
+                                 scale, clip at 10), PCA, then RunUMAP with uwot on the first \
+                                 n_pcs components, Annoy neighbours ported as RAnnoy. Defaults: \
+                                 30 neighbours, cosine, min_dist 0.3.",
+                                "La chaîne de Seurat sous R : les caractéristiques variables, \
+                                 ScaleData (centrage, réduction, plafond à 10), ACP, puis RunUMAP \
+                                 avec uwot sur les n_pcs premières composantes, voisins par Annoy \
+                                 porté sous le nom RAnnoy. Défauts : 30 voisins, cosine, min_dist \
+                                 0.3.",
+                            ),
+                        )
+                        .details(T::new(
+                            "Choosing a mode fills n_neighbors, metric and min_dist with its \
+                             defaults; they stay editable. A configuration without the key runs \
+                             umap-learn.",
+                            "Choisir un mode remplit n_neighbors, metric et min_dist avec ses \
+                             défauts, qui restent modifiables. Une configuration sans la clé \
+                             tourne avec umap-learn.",
+                        )),
+                        Row::new(
+                            "select_nb_of_most_variable_features",
+                            "int or empty",
+                            T::new(
+                                "Seurat: the most variable NAS features kept before ScaleData.",
+                                "Seurat : les caractéristiques NAS les plus variables gardées avant \
+                                 ScaleData.",
+                            ),
+                        )
+                        .option(
+                            "empty",
+                            T::new("Every feature: the default.", "Toutes les caractéristiques : le défaut."),
+                        )
+                        .option(
+                            "N",
+                            T::new(
+                                "The N features ranked first by FindVariableFeatures (vst), at most \
+                                 the columns to aggregate × the statistics.",
+                                "Les N caractéristiques classées en tête par FindVariableFeatures \
+                                 (vst), au plus les colonnes à agréger × les statistiques.",
+                            ),
+                        )
+                        .details(T::new(
+                            "The selection runs on the NAS table, after the aggregation, over the \
+                             whole cohort: the mean and variance of every feature, a loess of log \
+                             variance on log mean (span 0.3), then the variance of the values \
+                             standardised by that trend and clipped at √cells. The features whose \
+                             variance most exceeds what their mean predicts are kept. The table \
+                             itself keeps every feature; only what Seurat reduces changes. \
+                             Seurat's own default is 2000. Greyed out in umap-learn mode and \
+                             without a reduction. The statistics are written next to the \
+                             projection, in reduction_N.variable_features.csv. Formerly \
+                             n_variable_features, still read.",
+                            "La sélection porte sur la table NAS, après l'agrégation, sur toute la \
+                             cohorte : moyenne et variance de chaque caractéristique, loess du log \
+                             de la variance sur le log de la moyenne (span 0.3), puis variance des \
+                             valeurs standardisées par cette tendance et plafonnées à √cellules. \
+                             Les caractéristiques dont la variance dépasse le plus ce que leur \
+                             moyenne prédit sont gardées. La table garde toutes ses \
+                             caractéristiques ; seul ce que réduit Seurat change. Le défaut de \
+                             Seurat est 2000. Grisé en mode umap-learn et sans réduction. Les \
+                             statistiques sont écrites à côté de la projection, dans \
+                             reduction_N.variable_features.csv. Anciennement n_variable_features, \
+                             toujours lu.",
+                        )),
+                        Row::new(
+                            "CPU",
+                            "int or max",
+                            T::new("Threads of the reduction.", "Threads de la réduction."),
+                        )
+                        .option(
+                            "1 … cores",
+                            T::new(
+                                "That many threads. The embedding does not depend on it, only the \
+                                 time does. Default: every core.",
+                                "Autant de threads. Le plongement n'en dépend pas, seul le temps \
+                                 change. Défaut : tous les coeurs.",
+                            ),
+                        )
+                        .option(
+                            "max",
+                            T::new(
+                                "Every core and, in seurat mode, uwot's gradient descent on them \
+                                 too (n_sgd_threads > 1): faster, but the embedding changes from \
+                                 run to run.",
+                                "Tous les coeurs et, en mode seurat, la descente de gradient \
+                                 d'uwot sur eux aussi (n_sgd_threads > 1) : plus rapide, mais le \
+                                 plongement change d'un run à l'autre.",
+                            ),
+                        )
+                        .details(T::new(
+                            "umap-learn parallelises the neighbour search and the descent; seurat \
+                             parallelises ScaleData, the PCA, RAnnoy and the fuzzy graph. The run \
+                             log says how many CPU were used.",
+                            "umap-learn parallélise la recherche des voisins et la descente ; \
+                             seurat parallélise ScaleData, l'ACP, RAnnoy et le graphe flou. Le \
+                             journal du run indique combien de CPU ont été utilisés.",
+                        )),
+                        Row::new(
+                            "dim_clust",
+                            "int",
+                            T::new(
+                                "Dimensions of the projection the clusterer reads.",
+                                "Dimensions de la projection que lit le regroupement.",
+                            ),
+                        ),
+                        Row::new(
+                            "n_neighbors",
+                            "int",
+                            T::new("Size of UMAP's neighbourhood.", "Taille du voisinage d'UMAP."),
+                        )
+                        .details(T::new(
+                            "The cell itself included, as in umap-learn. Larger favours the global \
+                             structure. It also caps k_cluster, so leiden reads it even without a \
+                             reduction.",
+                            "La cellule elle-même comprise, comme dans umap-learn. Plus grand \
+                             favorise la structure globale. Il plafonne aussi k_cluster : leiden le \
+                             lit même sans réduction.",
+                        )),
+                        Row::new(
+                            "metric",
+                            "string",
+                            T::new("Distance UMAP compares cells with.", "Distance avec laquelle UMAP compare les cellules."),
+                        )
+                        .option("euclidean", T::new("Straight-line distance.", "Distance en ligne droite."))
+                        .option("manhattan", T::new("Sum of the differences.", "Somme des écarts."))
+                        .option(
+                            "cosine",
+                            T::new(
+                                "Angle between profiles, whatever their size.",
+                                "Angle entre les profils, quelle que soit leur taille.",
+                            ),
+                        ),
+                        Row::new(
+                            "min_dist",
+                            "float",
+                            T::new(
+                                "How tightly UMAP packs the points.",
+                                "À quel point UMAP tasse les points.",
+                            ),
+                        )
+                        .details(T::new("Smaller gives tighter groups.", "Plus petit donne des groupes plus serrés.")),
+                        Row::new(
+                            "n_pcs",
+                            "int",
+                            T::new(
+                                "Seurat: principal components UMAP runs on.",
+                                "Seurat : composantes principales sur lesquelles tourne UMAP.",
+                            ),
+                        )
+                        .details(T::new(
+                            "RunUMAP's dims = 1:n_pcs, default 30. At most 50, and at most the \
+                             features reduced minus one. Greyed out in umap-learn mode.",
+                            "Le dims = 1:n_pcs de RunUMAP, 30 par défaut. Au plus 50, et au plus \
+                             les caractéristiques réduites moins une. Grisé en mode umap-learn.",
+                        )),
+                    ]),
+                    Block::Heading(T::new("Clustering", "Regroupement")),
+                    Block::Parameters(vec![
+                        Row::new(
+                            "clusterer_type",
+                            "string",
+                            T::new("Algorithm that calls the niches.", "Algorithme qui détermine les niches."),
+                        )
+                        .option(
+                            "leiden",
+                            T::new(
+                                "Communities of a k-nearest-neighbour graph; set by resolution.",
+                                "Communautés d'un graphe des k plus proches voisins ; réglé par \
+                                 resolution.",
+                            ),
+                        )
+                        .option(
+                            "gmm",
+                            T::new(
+                                "Gaussian mixture of n_clusters components.",
+                                "Mélange gaussien de n_clusters composantes.",
+                            ),
+                        )
+                        .option(
+                            "spectral",
+                            T::new(
+                                "Spectral clustering into n_clusters groups.",
+                                "Regroupement spectral en n_clusters groupes.",
+                            ),
+                        ),
+                        Row::new(
+                            "n_clusters",
+                            "int",
+                            T::new("Number of niches (gmm, spectral).", "Nombre de niches (gmm, spectral)."),
+                        ),
+                        Row::new(
+                            "resolution",
+                            "float",
+                            T::new("Granularity of Leiden.", "Granularité de Leiden."),
+                        )
+                        .details(T::new(
+                            "Lower gives fewer niches, higher gives more.",
+                            "Plus bas donne moins de niches, plus haut en donne davantage.",
+                        )),
+                        Row::new(
+                            "k_cluster",
+                            "int",
+                            T::new(
+                                "Neighbours of the graph Leiden partitions.",
+                                "Voisins du graphe que partitionne Leiden.",
+                            ),
+                        ),
+                        Row::new(
+                            "min_cluster_size",
+                            "int",
+                            T::new("Smallest niche HDBSCAN reports.", "Plus petite niche que signale HDBSCAN."),
+                        )
+                        .details(T::new(
+                            "Below 1 it is a fraction of the cohort. Unused: HDBSCAN has no CPU \
+                             implementation.",
+                            "Sous 1, c'est une fraction de la cohorte. Inutilisé : HDBSCAN n'a pas \
+                             d'implémentation CPU.",
+                        )),
+                        Row::new(
+                            "normalize",
+                            "string",
+                            T::new(
+                                "Rescaling of the niche composition in the figures.",
+                                "Remise à l'échelle de la composition des niches dans les figures.",
+                            ),
+                        )
+                        .details(T::new(
+                            "total, niche, obs, clr or niche&obs; all draws one figure per \
+                             variant.",
+                            "total, niche, obs, clr ou niche&obs ; all trace une figure par \
+                             variante.",
+                        )),
+                    ]),
                 ],
             },
         ],
@@ -1467,7 +1646,7 @@ fn credits() -> Chapter {
                          paramètres du manuel, et les chargeurs d'images qui affichent les \
                          figures produites par une analyse.")),
                     C::new("rfd", T::new(
-                        "The native folder chooser behind the working-directory button. A \
+                        "The native folder chooser behind the output-directory button. A \
                          hand-drawn file browser would be a worse version of the one the system \
                          already has.",
                         "Le sélecteur de dossier natif derrière le bouton du répertoire de \
@@ -1612,7 +1791,7 @@ fn credits() -> Chapter {
                              another.",
                             "Le verrou de fichier que prennent deux analyses de niche avant de \
                              toucher au registre des essais ou d'écrire leurs étiquettes. C'est \
-                             ce qui permet de balayer un répertoire de travail sans qu'un essai \
+                             ce qui permet de balayer un répertoire de sortie sans qu'un essai \
                              en écrase un autre en silence.")),
                         C::new("rand", T::new(
                             "The random number interface every stochastic step draws through.",
@@ -1672,9 +1851,9 @@ fn credits() -> Chapter {
                          message.")),
                     C::new("clap", T::new(
                         "Parses the command line of both the analysis binary and the installer, \
-                         including the underscore in --working_dir that the Python used.",
+                         including the underscore in --output-dir that the Python used.",
                         "Analyse la ligne de commande du binaire d'analyse et de l'installeur, y \
-                         compris le tiret bas de --working_dir hérité du Python.")),
+                         compris le tiret bas de --output-dir hérité du Python.")),
                     C::new("indicatif", T::new(
                         "The progress bars of mosna sensitivity-analysis in a terminal: the \
                          grid, and the run in progress.",

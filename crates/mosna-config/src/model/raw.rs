@@ -97,15 +97,15 @@ impl RawConfig {
     ///
     /// The input directories — `Nodes directory`, and the two `Network
     /// directory` keys when they are not `Default` — are independent of the
-    /// working directory, which only receives results. They used to be joined
-    /// onto it, so a relative `Nodes directory: IMC` run with `--working_dir
+    /// output directory, which only receives results. They used to be joined
+    /// onto it, so a relative `Nodes directory: IMC` run with `--output-dir
     /// /out` was looked for in `/out/IMC`. The interface never showed it: its
     /// folder picker always gives an absolute path.
     ///
     /// The command line resolves them against the configuration file's own
     /// directory, so that a run does not depend on where it was started from.
     /// `Default` stays as it is: it names step 1's output, which *is* under the
-    /// working directory. Returns whether anything was changed.
+    /// output directory. Returns whether anything was changed.
     pub fn resolve_input_paths(&mut self, base: &Path) -> bool {
         let mut changed = false;
         for (section, key) in INPUT_DIRECTORIES {
@@ -179,7 +179,7 @@ Niche Analysis:
     }
 
     // -----------------------------------------------------------------------
-    // Input directories are not under the working directory
+    // Input directories are not under the output directory
     // -----------------------------------------------------------------------
 
     const INPUTS: &str = "\

@@ -69,7 +69,18 @@ pub enum CalloutKind {
     Note,
 }
 
-/// One row of a parameter table.
+/// One value a parameter can take, and what choosing it does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParameterOption {
+    /// As the interface offers it. Not translated.
+    pub value: &'static str,
+    pub text: Text,
+}
+
+/// The documentation of one parameter.
+///
+/// Drawn as a card: the name, its type, a one-line summary in a grey box,
+/// then the values it can take, then whatever the summary leaves out.
 ///
 /// The name and the type are not translated: they are what the interface shows
 /// and what the configuration file contains, so translating them would send the
@@ -78,16 +89,46 @@ pub enum CalloutKind {
 pub struct ParameterRow {
     pub name: &'static str,
     pub kind: &'static str,
-    pub description: Text,
+    /// What the parameter is, in a line.
+    pub summary: Text,
+    /// The values it takes, when there is a fixed list worth explaining.
+    pub options: Vec<ParameterOption>,
+    /// The rest: defaults, limits, interactions.
+    pub details: Option<Text>,
 }
 
 impl ParameterRow {
-    pub const fn new(name: &'static str, kind: &'static str, description: Text) -> Self {
+    pub fn new(name: &'static str, kind: &'static str, summary: Text) -> Self {
         Self {
             name,
             kind,
-            description,
+            summary,
+            options: Vec::new(),
+            details: None,
         }
+    }
+
+    /// Add a value the parameter can take.
+    pub fn option(mut self, value: &'static str, text: Text) -> Self {
+        self.options.push(ParameterOption { value, text });
+        self
+    }
+
+    /// Add the explanation beyond the summary.
+    pub fn details(mut self, text: Text) -> Self {
+        self.details = Some(text);
+        self
+    }
+
+    /// Every piece of text the card shows, in `language`.
+    pub fn texts(&self, language: Language) -> impl Iterator<Item = &'static str> + '_ {
+        std::iter::once(self.summary.get(language))
+            .chain(
+                self.options
+                    .iter()
+                    .flat_map(move |o| [o.value, o.text.get(language)]),
+            )
+            .chain(self.details.iter().map(move |d| d.get(language)))
     }
 }
 
@@ -123,10 +164,8 @@ pub enum Block {
         caption: Text,
         lines: Vec<&'static str>,
     },
-    Table {
-        headers: [Text; 3],
-        rows: Vec<ParameterRow>,
-    },
+    /// The parameters of a step, one card each.
+    Parameters(Vec<ParameterRow>),
     /// A figure shipped with the application.
     Image {
         asset: &'static str,
@@ -134,7 +173,7 @@ pub enum Block {
     },
     /// Crates the project stands on.
     ///
-    /// Kept apart from [`Block::Table`] rather than reusing it: the table is
+    /// Kept apart from [`Block::Parameters`] rather than reusing it: the cards are
     /// what the completeness check reads to know which settings are
     /// documented, and a crate name is not a setting.
     Citations(Vec<Citation>),
@@ -162,9 +201,9 @@ mod tests {
 
     #[test]
     fn a_text_answers_in_the_requested_language() {
-        let text = Text::new("Working directory", "Répertoire de travail");
-        assert_eq!(text.get(Language::English), "Working directory");
-        assert_eq!(text.get(Language::French), "Répertoire de travail");
+        let text = Text::new("Output directory", "Répertoire de sortie");
+        assert_eq!(text.get(Language::English), "Output directory");
+        assert_eq!(text.get(Language::French), "Répertoire de sortie");
     }
 
     #[test]

@@ -385,7 +385,7 @@ mod tests {
 
     /// A directory with no record is claimable — an empty one, or one left by a
     /// version that wrote none. Refusing those would renumber every run of
-    /// every working directory that predates this file.
+    /// every output directory that predates this file.
     #[test]
     fn a_directory_without_a_record_is_claimable() {
         let dir = tempfile::tempdir().unwrap();

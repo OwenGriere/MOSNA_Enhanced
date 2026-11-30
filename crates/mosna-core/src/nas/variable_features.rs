@@ -1,6 +1,8 @@
-//! The most variable columns of a cohort — a port of Seurat's
-//! `FindVariableFeatures(selection.method = "vst")`, run on the columns to be
-//! aggregated before the NAS statistics are taken.
+//! The most variable features of a cohort — a port of Seurat's
+//! `FindVariableFeatures(selection.method = "vst")`. The Seurat mode runs it on
+//! the NAS table, after the aggregation and before `ScaleData`, with
+//! [`find_variable_features_in`]; [`find_variable_features`] reads the same
+//! statistics from the nodes files, batch by batch.
 //!
 //! # Why
 //!
@@ -111,6 +113,39 @@ pub fn find_variable_features(
     columns: &[String],
     n_features: usize,
 ) -> Result<VariableFeatures> {
+    vst(columns, n_features, |f| {
+        for_each_sample_batch(files, samples, columns, f)
+    })
+}
+
+/// Run `vst` over the columns of a row-major matrix, `n_rows` by
+/// `columns.len()`, keeping `n_features`.
+///
+/// What the Seurat mode runs on the NAS table, after the aggregation and
+/// before `ScaleData`: the matrix is already in memory, so each pass is one
+/// batch.
+pub fn find_variable_features_in(
+    values: &[f32],
+    n_rows: usize,
+    columns: &[String],
+    n_features: usize,
+) -> Result<VariableFeatures> {
+    let p = columns.len();
+    vst(columns, n_features, |f| {
+        f(n_rows, &|i, c| values[i * p + c] as f64)
+    })
+}
+
+/// One pass over the data: `f` is handed each batch as a row count and an
+/// accessor `read(row, column)`.
+type Batch<'a> = dyn FnMut(usize, &(dyn Fn(usize, usize) -> f64 + Sync)) -> Result<()> + 'a;
+
+/// The method itself, over any source that can be read twice in batches.
+fn vst(
+    columns: &[String],
+    n_features: usize,
+    mut pass: impl FnMut(&mut Batch<'_>) -> Result<()>,
+) -> Result<VariableFeatures> {
     let p = columns.len();
 
     // Pass 1: counts, means and sums of squared deviations, merged batch by
@@ -118,7 +153,7 @@ pub fn find_variable_features(
     let mut n_cells = 0usize;
     let mut mean = vec![0.0f64; p];
     let mut m2 = vec![0.0f64; p];
-    for_each_sample_batch(files, samples, columns, |rows, read| {
+    pass(&mut |rows, read| {
         let (batch_mean, batch_m2) = batch_moments(rows, p, &read);
         let (na, nb) = (n_cells as f64, rows as f64);
         let n = na + nb;
@@ -162,7 +197,7 @@ pub fn find_variable_features(
         .map(|&e| if e > 0.0 { 1.0 / e.sqrt() } else { 0.0 })
         .collect();
     let mut sum_sq = vec![0.0f64; p];
-    for_each_sample_batch(files, samples, columns, |rows, read| {
+    pass(&mut |rows, read| {
         let partial: Vec<f64> = (0..p)
             .into_par_iter()
             .map(|c| {
@@ -227,7 +262,7 @@ fn for_each_sample_batch(
     files: &NodesFiles,
     samples: &[SampleId],
     columns: &[String],
-    mut f: impl FnMut(usize, &(dyn Fn(usize, usize) -> f64 + Sync)) -> Result<()>,
+    f: &mut Batch<'_>,
 ) -> Result<()> {
     for sample in samples {
         let path = files.path(sample);
@@ -477,5 +512,29 @@ mod tests {
         assert_eq!(hvf.selected, ["burst_a", "burst_b", "burst_c"]);
         let absent = hvf.rows.iter().find(|r| r.name == "absent").unwrap();
         assert_eq!((absent.mean, absent.variance), (0.0, 0.0));
+    }
+
+    /// The matrix variant ranks as the file one does: the NAS table of the
+    /// Seurat mode is selected from in memory.
+    #[test]
+    fn a_matrix_is_ranked_in_memory() {
+        let n = 400;
+        let p = 33;
+        let names: Vec<String> = (0..p).map(|g| format!("f{g}")).collect();
+        let mut values = vec![0.0f32; n * p];
+        for i in 0..n {
+            for g in 0..30 {
+                let lambda = 0.5 + g as f64 * 0.4;
+                let u = ((i * 7919 + g * 104_729) % 1000) as f64 / 1000.0;
+                values[i * p + g] =
+                    (lambda + (u - 0.5) * 2.0 * lambda.sqrt()).max(0.0).round() as f32;
+            }
+            for k in 0..3 {
+                values[i * p + 30 + k] = if (i + k) % 20 == 0 { 60.0 } else { 1.0 };
+            }
+        }
+        let hvf = find_variable_features_in(&values, n, &names, 3).unwrap();
+        assert_eq!(hvf.n_cells, n);
+        assert_eq!(hvf.selected, ["f30", "f31", "f32"]);
     }
 }

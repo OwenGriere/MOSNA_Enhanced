@@ -597,7 +597,7 @@ impl Catalogue {
     }
 }
 
-/// Where each cached file lives, relative to the working directory.
+/// Where each cached file lives, relative to the output directory.
 ///
 /// One rule: an aggregation owns a directory, a projection owns a directory
 /// inside it, and the partitions sit beside the projection they came from.

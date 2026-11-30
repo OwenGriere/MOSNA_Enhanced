@@ -111,7 +111,7 @@ pub fn spec(table: &Table, include_self_pairs: bool, save_dir: &Path) -> Spec {
         .set("x_labels", serde_json::json!(x_labels))
         .set("colormap", serde_json::json!(colormap))
         .set("domain", serde_json::json!([norm.vmin(), norm.vmax()]))
-        .set("width", 2400)
+        .set("width", super::matrix_width(n_cols, MIN_WIDTH))
         .set("height", 1500)
         .set_f64_blob("z", &z, &[n_rows, n_cols])
         .set_f64_blob("row_dendrogram", &row_segments, &[row_tree.len(), 4])
@@ -121,6 +121,9 @@ pub fn spec(table: &Table, include_self_pairs: bool, save_dir: &Path) -> Spec {
             &[column_tree.len(), 4],
         )
 }
+
+/// Narrowest the heatmap is drawn, its width before it grew with the cohort.
+const MIN_WIDTH: usize = 2400;
 
 fn finite_or_zero(value: f64) -> f64 {
     if value.is_finite() {
@@ -243,5 +246,22 @@ mod tests {
     fn an_empty_table_is_still_a_specification() {
         let json = spec(&Table::new(&[], &[]), true, Path::new("/out")).to_json();
         assert_eq!(json["z"]["shape"], serde_json::json!([0, 0]));
+    }
+
+    /// The width follows the cohort: one column per sample.
+    #[test]
+    fn the_heatmap_widens_with_the_samples() {
+        let width_of = |samples: usize| {
+            let columns = vec!["A - B Z".to_string(), "A - C Z".to_string()];
+            let rows: Vec<(String, Vec<f64>)> = (0..samples)
+                .map(|s| (format!("patient-{s}"), vec![s as f64, -(s as f64)]))
+                .collect();
+            spec(&Table::new(&columns, &rows), true, Path::new("/out")).to_json()["width"]
+                .as_u64()
+                .unwrap() as usize
+        };
+        assert_eq!(width_of(10), MIN_WIDTH);
+        assert_eq!(width_of(80), super::super::matrix_width(80, MIN_WIDTH));
+        assert!(width_of(80) > MIN_WIDTH);
     }
 }

@@ -274,7 +274,7 @@ fn draw_block(block: &Block, manual: &ManualState, ui: &mut egui::Ui) {
         }
         Block::Callout { kind, text } => callout(*kind, *text, language, ui),
         Block::Code { caption, lines } => code(caption.get(language), lines, ui),
-        Block::Table { headers, rows } => table(headers, rows, language, ui),
+        Block::Parameters(rows) => parameters(rows, language, ui),
         Block::Image { asset, caption } => image(asset, caption.get(language), ui),
         Block::Citations(citations) => self::citations(citations, language, ui),
     }
@@ -375,74 +375,77 @@ fn code(caption: &str, lines: &[&'static str], ui: &mut egui::Ui) {
         });
 }
 
-fn table(
-    headers: &[Text; 3],
+/// One card per parameter: the name in italics and its type in green, the
+/// summary in italics in a grey box, each value in bold red with what it does
+/// underneath, then the details. A rule separates one card from the next.
+fn parameters(
     rows: &[crate::docs::ParameterRow],
     language: crate::docs::Language,
     ui: &mut egui::Ui,
 ) {
-    use egui_extras::{Column, TableBuilder};
-
-    let height = ui.text_style_height(&egui::TextStyle::Body);
-
-    TableBuilder::new(ui)
-        .id_salt(rows.first().map(|row| row.name).unwrap_or("table"))
-        .striped(true)
-        .cell_layout(egui::Layout::left_to_right(egui::Align::TOP))
-        .column(Column::auto().at_least(170.0))
-        .column(Column::auto().at_least(80.0))
-        .column(Column::remainder())
-        .header(height + 6.0, |mut header| {
-            for text in headers {
-                header.col(|ui| {
+    for (index, row) in rows.iter().enumerate() {
+        if index > 0 {
+            ui.add_space(6.0);
+            ui.separator();
+            ui.add_space(6.0);
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new(row.name)
+                    .color(theme::TEXT)
+                    .size(theme::size::HEADING)
+                    .italics()
+                    .strong(),
+            );
+            ui.label(
+                egui::RichText::new(row.kind)
+                    .color(theme::PARAMETER_KIND)
+                    .monospace()
+                    .size(theme::size::MONO),
+            );
+        });
+        egui::Frame::new()
+            .fill(theme::SURFACE)
+            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .corner_radius(egui::CornerRadius::same(4))
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    egui::RichText::new(row.summary.get(language))
+                        .color(theme::TEXT)
+                        .size(theme::size::BODY)
+                        .italics(),
+                );
+            });
+        for option in &row.options {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.vertical(|ui| {
                     ui.label(
-                        egui::RichText::new(text.get(language))
-                            .color(theme::ACCENT)
-                            .size(theme::size::LABEL)
+                        egui::RichText::new(option.value)
+                            .color(theme::PARAMETER_VALUE)
+                            .size(theme::size::BODY)
                             .strong(),
                     );
+                    ui.label(
+                        egui::RichText::new(option.text.get(language))
+                            .color(theme::TEXT)
+                            .size(theme::size::BODY),
+                    );
                 });
-            }
-        })
-        .body(|body| {
-            // The descriptions wrap, so a row is as tall as its text is long.
-            // Roughly sixty characters fit on a line at this width.
-            let heights = rows
-                .iter()
-                .map(|row| {
-                    let length = row.description.get(language).chars().count();
-                    height * (1.0 + (length / 55) as f32).max(1.5) + 8.0
-                })
-                .collect::<Vec<f32>>();
-
-            body.heterogeneous_rows(heights.into_iter(), |mut line| {
-                let row = &rows[line.index()];
-                {
-                    line.col(|ui| {
-                        ui.label(
-                            egui::RichText::new(row.name)
-                                .color(theme::TEXT)
-                                .monospace()
-                                .size(theme::size::MONO),
-                        );
-                    });
-                    line.col(|ui| {
-                        ui.label(
-                            egui::RichText::new(row.kind)
-                                .color(theme::TEXT_MUTED)
-                                .size(theme::size::LABEL),
-                        );
-                    });
-                    line.col(|ui| {
-                        ui.label(
-                            egui::RichText::new(row.description.get(language))
-                                .color(theme::TEXT)
-                                .size(theme::size::BODY),
-                        );
-                    });
-                }
             });
-        });
+        }
+        if let Some(details) = &row.details {
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(details.get(language))
+                    .color(theme::TEXT)
+                    .size(theme::size::BODY),
+            );
+        }
+    }
 }
 
 fn image(asset: &'static str, caption: &str, ui: &mut egui::Ui) {

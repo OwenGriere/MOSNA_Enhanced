@@ -14,6 +14,7 @@ use mosna_core::clustering::{
 use mosna_core::nas::spatial_omic_features::{
     compute_spatial_omic_features_all_networks, SofOptions, VarAggreg,
 };
+use mosna_core::nas::variable_features::{find_variable_features_in, VariableFeatures};
 use mosna_core::niches::{
     aggregate_cell_types, find_all_phenotypes, make_niches_composition, merge_niche_pheno,
     Normalize,
@@ -131,7 +132,7 @@ pub fn niche_analysis(
 /// column written into every nodes file: a sweep numbering from one alongside
 /// hand-started runs would write a second, different `niches_1-1-1` over the
 /// first, and nothing downstream could tell the two partitions apart. One
-/// register per working directory is what keeps a number meaning one thing.
+/// register per output directory is what keeps a number meaning one thing.
 ///
 /// Sharing the intermediate files is the other half of it, and the half that
 /// makes a sweep affordable: a swept run whose settings a hand-started run
@@ -235,17 +236,6 @@ pub fn niche_analysis_in(
     };
 
     if settings.processing_method.with_aggregation() {
-        let use_attributes = variable_attributes(
-            &settings,
-            &net_dir,
-            extension,
-            &data_index,
-            &digest.fingerprint,
-            &use_attributes,
-            &settings.aggregated,
-            working_dir,
-            progress,
-        )?;
         let stems = Stems::claim(
             &settings.aggregated,
             &aggregate_columns,
@@ -284,19 +274,6 @@ pub fn niche_analysis_in(
     }
 
     if settings.processing_method.per_sample() {
-        // One selection over the whole cohort, so every sample aggregates the
-        // same columns and their niches stay comparable.
-        let use_attributes = variable_attributes(
-            &settings,
-            &net_dir,
-            extension,
-            &data_index,
-            &digest.fingerprint,
-            &use_attributes,
-            &settings.per_sample,
-            working_dir,
-            progress,
-        )?;
         // Each sample claims its own numbers when its turn comes, and is
         // recorded as it finishes. They used to be handed out in one pass
         // because the register was not written until the whole loop ended — so
@@ -455,8 +432,9 @@ impl Stems {
         observations: Option<usize>,
     ) -> Identity {
         let features = cohort.features_identity(params, columns, use_attributes.len());
+        let n_features = use_attributes.len() * params.n_statistics();
         let reduction = (params.reducer_type != ReducerType::None)
-            .then(|| params.reduction_parameters(observations));
+            .then(|| params.reduction_identity(observations, n_features));
         let clustering = params.clustering_parameters(observations);
         Identity {
             fingerprint: niche_record::fingerprint(&features, reduction.as_ref(), &clustering),
@@ -473,8 +451,8 @@ impl Stems {
     /// started together therefore both read an empty register, both were handed
     /// `1-1-1`, and both wrote to that directory, that cache file and that
     /// label column: one of the two was lost, without a word. Claiming under
-    /// [`RegisterLock`] and writing the register straight away is what makes a
-    /// working directory safe to share — which a sweep over a grid of
+    /// [`RegisterLock`] and writing the register straight away is what makes an
+    /// output directory safe to share — which a sweep over a grid of
     /// parameters needs before anything else.
     ///
     /// The lock is held for the claim alone, never for the computation, so runs
@@ -493,7 +471,8 @@ impl Stems {
     ) -> Result<Self> {
         let features = cohort.features_identity(params, columns, use_attributes.len());
         let reduces = params.reducer_type != ReducerType::None;
-        let reduction = reduces.then(|| params.reduction_parameters(observations));
+        let n_features = use_attributes.len() * params.n_statistics();
+        let reduction = reduces.then(|| params.reduction_identity(observations, n_features));
         let clustering = params.clustering_parameters(observations);
         let fingerprint = niche_record::fingerprint(&features, reduction.as_ref(), &clustering);
 
@@ -1260,7 +1239,7 @@ fn load_or_compute_features(
 
     if let Some(cached) = cached {
         // The name already carries the settings, so what is left to check is
-        // the cohort: a working directory whose networks changed has the same
+        // the cohort: an output directory whose networks changed has the same
         // settings and a different answer. The width is checked too, because it
         // costs nothing and a file of the right height and the wrong shape is
         // the one mistake this would not otherwise catch.
@@ -1349,7 +1328,20 @@ fn cached_reduce(
                 progress.info(&reduction_threads(params, var_aggreg.n_rows).describe(params));
             }
             let start = std::time::Instant::now();
-            let input = project(var_aggreg, params)?;
+            let vst_path = reduction_path.with_extension("variable_features.csv");
+            let input = project_with(var_aggreg, params, &mut |found, width| {
+                progress.info(&format!(
+                    "[PROCESS] Variable features (vst): keeping {} of {width} NAS features",
+                    found.selected.len()
+                ));
+                write_variable_features(&vst_path, found)?;
+                progress.info(&format!(
+                    "[INFO] Variable features over {} cells written to {}",
+                    found.n_cells,
+                    vst_path.display()
+                ));
+                Ok(())
+            })?;
             // Without a reducer there is nothing to time: the features go to
             // the clusterer as they are.
             if stems.reduces {
@@ -1408,108 +1400,6 @@ fn cached_cluster(
             Ok((labels, components))
         }
     }
-}
-
-/// The columns a mode aggregates: those configured, or the `n_variable_features`
-/// most variable of them, as Seurat's `FindVariableFeatures(vst)` ranks them
-/// over the whole cohort.
-///
-/// The selection reads every nodes file twice, so it is cached under
-/// `temp/intermediate_files/variable_features/`, keyed by the cohort, the
-/// columns and the count; the full table of statistics is written beside it,
-/// for anyone who wants to know why a gene was kept.
-#[allow(clippy::too_many_arguments)]
-fn variable_attributes(
-    settings: &NicheAnalysisConfig,
-    net_dir: &Path,
-    extension: Extension,
-    data_index: &[SampleId],
-    cohort_fingerprint: &str,
-    use_attributes: &[String],
-    params: &NicheParams,
-    working_dir: &Path,
-    progress: &dyn Progress,
-) -> Result<Vec<String>> {
-    if settings.make_onehot() {
-        return Ok(use_attributes.to_vec());
-    }
-    let Some(k) = params.variable_features_for(use_attributes) else {
-        return Ok(use_attributes.to_vec());
-    };
-    let key = json!({
-        "method": "vst",
-        "n": k,
-        "span": mosna_core::nas::variable_features::LOESS_SPAN,
-        "columns": use_attributes,
-        "cohort": cohort_fingerprint,
-    });
-    let digest = niche_record::fingerprint(&key, None, &serde_json::Value::Null);
-    let dir = working_dir.join("temp/intermediate_files/variable_features");
-    let selection = dir.join(format!("vst_{digest}.json"));
-    let table = dir.join(format!("vst_{digest}.csv"));
-
-    if let Some(selected) = std::fs::read_to_string(&selection)
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .filter(|stored| stored.get("key") == Some(&key))
-        .and_then(|stored| serde_json::from_value::<Vec<String>>(stored["selected"].clone()).ok())
-        .filter(|selected| selected.len() == k)
-    {
-        progress.info(&format!(
-            "[INFO] Reusing the cached variable features: {k} of {} columns",
-            use_attributes.len()
-        ));
-        return Ok(selected);
-    }
-
-    progress.info(&format!(
-        "[PROCESS] Variable features (vst): keeping {k} of {} columns",
-        use_attributes.len()
-    ));
-    let files = mosna_core::nas::variable_features::NodesFiles {
-        net_dir: net_dir.to_path_buf(),
-        extension,
-        patient_column: settings.patient_column.clone(),
-        sample_column: settings.sample_column.clone(),
-    };
-    let found = mosna_core::nas::variable_features::find_variable_features(
-        &files,
-        data_index,
-        use_attributes,
-        k,
-    )?;
-
-    create_dir_all(&dir)?;
-    let mut csv =
-        String::from("feature,mean,variance,variance_expected,variance_standardized,rank\n");
-    for row in &found.rows {
-        csv.push_str(&format!(
-            "{},{},{},{},{},{}\n",
-            row.name,
-            row.mean,
-            row.variance,
-            row.variance_expected,
-            row.variance_standardized,
-            row.rank.map_or(String::new(), |r| r.to_string()),
-        ));
-    }
-    let write = |path: &Path, text: &str| {
-        std::fs::write(path, text).map_err(|source| PipelineError::Write {
-            path: path.to_path_buf(),
-            source,
-        })
-    };
-    write(&table, &csv)?;
-    write(
-        &selection,
-        &json!({ "key": key, "selected": found.selected }).to_string(),
-    )?;
-    progress.info(&format!(
-        "[INFO] Variable features over {} cells written to {}",
-        found.n_cells,
-        table.display()
-    ));
-    Ok(found.selected)
 }
 
 fn compute_features(
@@ -1619,7 +1509,28 @@ impl ReductionThreads {
 /// the clusterer exactly as it is, which is what UMAP would have consumed.
 /// Turning the reduction off therefore changes what is clustered and nothing
 /// else.
+#[cfg(test)]
 fn project(var_aggreg: &VarAggreg, params: &NicheParams) -> Result<ClusterInput> {
+    project_with(var_aggreg, params, &mut |_, _| Ok(()))
+}
+
+/// What is told of a variable-feature selection: the selection and the width
+/// of the NAS table it was made from.
+type OnSelection<'a> = dyn FnMut(&VariableFeatures, usize) -> Result<()> + 'a;
+
+/// [`project`], handing the variable-feature selection, when the Seurat mode
+/// makes one, to `on_selection` before the reduction runs.
+///
+/// The selection is made here, on the NAS table: Seurat's
+/// `FindVariableFeatures` runs on the matrix its `ScaleData` and `RunPCA`
+/// read, and here that matrix is the aggregated features, columns times
+/// statistics. The table itself is untouched — the clustering of another
+/// mode, and the composition of the niches, still read all of it.
+fn project_with(
+    var_aggreg: &VarAggreg,
+    params: &NicheParams,
+    on_selection: &mut OnSelection<'_>,
+) -> Result<ClusterInput> {
     let (matrix, width) = var_aggreg.clustering_matrix();
     require_finite(matrix, width)?;
 
@@ -1663,8 +1574,21 @@ fn project(var_aggreg: &VarAggreg, params: &NicheParams) -> Result<ClusterInput>
                 .num_threads(threads.threads)
                 .build()
                 .map_err(|e| PipelineError::invalid(format!("reduction thread pool: {e}")))?;
-            let embedding =
-                pool.install(|| umap(matrix, var_aggreg.n_rows, width, &umap_params))?;
+            let n_rows = var_aggreg.n_rows;
+            let selected = match params.variable_features_for(width) {
+                Some(k) => {
+                    let found = pool.install(|| {
+                        find_variable_features_in(matrix, n_rows, &var_aggreg.column_names, k)
+                    })?;
+                    on_selection(&found, width)?;
+                    Some(select_columns(matrix, n_rows, width, &found))
+                }
+                None => None,
+            };
+            let embedding = pool.install(|| match &selected {
+                Some((values, kept)) => umap(values, n_rows, *kept, &umap_params),
+                None => umap(matrix, n_rows, width, &umap_params),
+            })?;
             Ok(ClusterInput {
                 values: embedding.into_iter().map(|v| v as f64).collect(),
                 width: params.dim_clust,
@@ -1672,6 +1596,52 @@ fn project(var_aggreg: &VarAggreg, params: &NicheParams) -> Result<ClusterInput>
             })
         }
     }
+}
+
+/// The columns of `matrix` that `found` selected, in their order in the table.
+fn select_columns(
+    matrix: &[f32],
+    n_rows: usize,
+    width: usize,
+    found: &VariableFeatures,
+) -> (Vec<f32>, usize) {
+    let kept: Vec<usize> = found
+        .rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.rank.is_some())
+        .map(|(c, _)| c)
+        .collect();
+    let mut values = Vec::with_capacity(n_rows * kept.len());
+    for row in matrix.chunks_exact(width).take(n_rows) {
+        values.extend(kept.iter().map(|&c| row[c]));
+    }
+    (values, kept.len())
+}
+
+/// The statistics behind a selection, one line per NAS feature: Seurat's
+/// `hvf.info`, for anyone who wants to know why a feature was kept.
+fn write_variable_features(path: &Path, found: &VariableFeatures) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        create_dir_all(parent)?;
+    }
+    let mut csv =
+        String::from("feature,mean,variance,variance_expected,variance_standardized,rank\n");
+    for row in &found.rows {
+        csv.push_str(&format!(
+            "{},{},{},{},{},{}\n",
+            row.name,
+            row.mean,
+            row.variance,
+            row.variance_expected,
+            row.variance_standardized,
+            row.rank.map_or(String::new(), |r| r.to_string()),
+        ));
+    }
+    std::fs::write(path, csv).map_err(|source| PipelineError::Write {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 /// Refuse a matrix with a hole in it.

@@ -3,6 +3,7 @@
 use serde_yaml::Value;
 
 use crate::error::Result;
+use crate::model::niche_params::Cpu;
 use crate::model::raw::RawConfig;
 use crate::section;
 use crate::value::{get_float_or, get_int, get_int_or, get_opt_str, get_str};
@@ -86,7 +87,14 @@ pub struct TysserandConfig {
     /// `None` — key absent, null or `false` — keeps tysserand's default
     /// `trim_dist=False`, no global cut-off.
     pub trim_distance: Option<f64>,
-    pub cpu: usize,
+    /// Samples processed at once, from `CPU`: a number, or `max` for every
+    /// core — the same key as the Reduction box's `CPU` of Niche Analysis.
+    /// `None` when absent or null, which is every core too. Either way the
+    /// pipeline caps it by the machine and the number of samples.
+    ///
+    /// Unlike the reduction, nothing here depends on the thread count: each
+    /// sample is built on its own, so `max` is just every core.
+    pub cpu: Option<Cpu>,
 }
 
 impl TysserandConfig {
@@ -117,7 +125,7 @@ impl TysserandConfig {
                 Some(Value::String(text)) => text.trim().parse::<f64>().ok(),
                 _ => None,
             },
-            cpu: get_int(s, name, "CPU")?.max(1) as usize,
+            cpu: s.get("CPU").and_then(Cpu::from_value),
         })
     }
 }
@@ -174,5 +182,21 @@ Tysserand:
         assert_eq!(config.trim_distance_ratio, 3.0);
         assert_eq!(config.trim_number_of_edges, 4);
         assert_eq!(config.trim_min_distance, 12.5);
+    }
+
+    /// `CPU` reads as the Reduction box's: a number, `max`, or nothing.
+    #[test]
+    fn cpu_is_a_number_max_or_nothing() {
+        let with = |line: &str| {
+            let text = BASE.replace("  CPU: 4\n", line);
+            TysserandConfig::from_raw(&RawConfig::from_yaml_str(&text).unwrap())
+                .unwrap()
+                .cpu
+        };
+        assert_eq!(with("  CPU: 4\n"), Some(Cpu::Count(4)));
+        assert_eq!(with("  CPU: max\n"), Some(Cpu::Max));
+        assert_eq!(with("  CPU: MAX\n"), Some(Cpu::Max));
+        assert_eq!(with("  CPU: null\n"), None);
+        assert_eq!(with(""), None);
     }
 }

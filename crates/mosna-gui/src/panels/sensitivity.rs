@@ -495,7 +495,7 @@ fn summary(app: &mut MosnaApp, ui: &mut egui::Ui) {
                     .min_size(egui::vec2(ui.available_width(), 44.0)),
                 )
                 .on_disabled_hover_text(if app.working_dir().is_none() {
-                    "Choose a working directory first"
+                    "Choose an output directory first"
                 } else {
                     "Choose a clusterer and at least one parameter to vary"
                 })
@@ -557,7 +557,7 @@ fn summary(app: &mut MosnaApp, ui: &mut egui::Ui) {
                 mosna_config::model::sweep_plan::PLAN_FILE,
             ))
             .on_disabled_hover_text(if app.working_dir().is_none() {
-                "Choose a working directory first"
+                "Choose an output directory first"
             } else {
                 "Choose a clusterer and at least one parameter to vary"
             })

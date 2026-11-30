@@ -15,6 +15,14 @@ KIND = "embedding"
 
 NODE_SIZE = 3.0
 
+#: Height of the figure, in pixels; its width follows the projection's shape.
+HEIGHT = 1200
+#: Narrowest the figure is made, whatever the projection's shape.
+MIN_WIDTH = 2000
+#: Share of the width kept for the legend: niche identifiers are short, so a
+#: narrow band holds them, as it does a network's phenotypes.
+LEGEND_SHARE = 0.12
+
 
 def build(spec: Spec) -> xy.Chart | None:
     points = spec.array("points")
@@ -58,9 +66,16 @@ def build(spec: Spec) -> xy.Chart | None:
     low, high = float(points[:, 0].min()), float(points[:, 0].max())
     pad = max((high - low) * 0.05, 1e-6)
     domain = (
-        theme.with_room_for_a_legend(low - pad, high + pad)
+        theme.with_room_for_a_legend(low - pad, high + pad, LEGEND_SHARE)
         if fits
         else (low - pad, high + pad)
+    )
+
+    # As wide as the projection needs at this height, so it is not pressed
+    # together.
+    span_y = float(points[:, 1].max() - points[:, 1].min())
+    width = theme.width_for_data(
+        high - low, span_y, HEIGHT, legend=fits, minimum=MIN_WIDTH, share=LEGEND_SHARE
     )
 
     return xy.chart(
@@ -70,5 +85,5 @@ def build(spec: Spec) -> xy.Chart | None:
         xy.legend(show=fits, loc="upper right", title=spec.text("legend_title", "Niche")),
         theme.theme(),
         title=spec.text("title"),
-        **theme.size(spec, width=1500, height=1200),
+        **theme.size(spec, width=width, height=HEIGHT),
     )
