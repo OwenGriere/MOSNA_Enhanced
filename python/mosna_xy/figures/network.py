@@ -22,6 +22,16 @@ EDGE_WIDTH = 0.6
 #: Node radius, in the same units `xy` sizes a marker with.
 NODE_SIZE = 4.0
 
+#: Height of the figure, in pixels; its width follows the tissue's shape.
+HEIGHT = 1400
+#: Narrowest the figure is made, whatever the tissue's shape.
+MIN_WIDTH = 2400
+
+#: Share of the width kept for the legend. Narrower than the other figures':
+#: a network is wide, so a small share is already room enough for a column of
+#: phenotype names, and the rest goes to the tissue.
+LEGEND_SHARE = 0.12
+
 
 def build(spec: Spec) -> xy.Chart | None:
     coords = spec.array("coords")
@@ -81,9 +91,16 @@ def build(spec: Spec) -> xy.Chart | None:
     low, high = float(coords[:, 0].min()), float(coords[:, 0].max())
     pad = max((high - low) * 0.03, 1e-6)
     domain = (
-        theme.with_room_for_a_legend(low - pad, high + pad)
+        theme.with_room_for_a_legend(low - pad, high + pad, LEGEND_SHARE)
         if fits
         else (low - pad, high + pad)
+    )
+
+    # As wide as the tissue needs at this height, so it is not pressed
+    # together, and never narrower than a comfortable landscape page.
+    span_y = float(coords[:, 1].max() - coords[:, 1].min())
+    width = theme.width_for_data(
+        high - low, span_y, HEIGHT, legend=fits, minimum=MIN_WIDTH, share=LEGEND_SHARE
     )
 
     return xy.chart(
@@ -92,5 +109,5 @@ def build(spec: Spec) -> xy.Chart | None:
         xy.legend(show=fits, loc="upper right", title=spec.text("legend_title")),
         theme.theme(),
         title=spec.text("title"),
-        **theme.size(spec, width=1800, height=1400),
+        **theme.size(spec, width=width, height=HEIGHT),
     )

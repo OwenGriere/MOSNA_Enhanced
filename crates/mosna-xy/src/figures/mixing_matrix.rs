@@ -71,7 +71,9 @@ pub fn specs(table: &Table, save_dir: &Path) -> Vec<Spec> {
                 .set("y_labels", serde_json::json!(labels))
                 .set("colormap", serde_json::json!(colormap))
                 .set("domain", serde_json::json!([norm.vmin(), norm.vmax()]))
-                .set("width", 2400)
+                // One column per phenotype: a large vocabulary widens the
+                // figure rather than squeezing its cells.
+                .set("width", super::matrix_width(matrix.n, 2400))
                 .set("height", 1500)
                 .set_f64_blob("z", &matrix.values, &[matrix.n, matrix.n]),
             );
@@ -164,5 +166,25 @@ mod tests {
     #[test]
     fn a_table_with_no_samples_produces_no_figures() {
         assert!(specs(&Table::new(&[], &[]), Path::new("/out")).is_empty());
+    }
+
+    /// One column per phenotype: a large vocabulary widens the figure.
+    #[test]
+    fn the_figure_widens_with_the_phenotypes() {
+        let width_of = |phenotypes: usize| {
+            let names: Vec<String> = (0..phenotypes).map(|p| format!("P{p}")).collect();
+            let mut columns = vec!["assort Z".to_string()];
+            for (i, a) in names.iter().enumerate() {
+                for b in &names[i..] {
+                    columns.push(format!("{a} - {b} Z"));
+                }
+            }
+            let rows = vec![("patient-1".to_string(), vec![1.0; columns.len()])];
+            specs(&Table::new(&columns, &rows), Path::new("/out"))[0].to_json()["width"]
+                .as_u64()
+                .unwrap()
+        };
+        assert_eq!(width_of(5), 2400);
+        assert!(width_of(80) > width_of(50));
     }
 }

@@ -470,3 +470,61 @@ def test_the_agreement_draws_without_the_second_measure(make_spec):
         pairs=["a → b", "b → c"],
     )
     assert figures.BUILDERS[spec.kind](spec) is not None
+
+
+def test_a_network_is_as_wide_as_its_tissue(make_spec) -> None:
+    """The axes are not on one scale, so a canvas narrower than the tissue
+    squeezes it: the width follows the tissue's shape, from a landscape
+    minimum, up to a ceiling."""
+    from mosna_xy import theme
+    from mosna_xy.figures import network as net
+
+    def width_of(coords) -> int:
+        spec = network(
+            make_spec,
+            arrays={
+                "coords": (np.array(coords, dtype=float), "f64"),
+                "edges": (np.empty((0, 2)), "u32"),
+                "phenotype_index": (np.zeros(len(coords)), "u32"),
+            },
+        )
+        return figures.BUILDERS["network"](spec).width
+
+    square = width_of([[0.0, 0.0], [1.0, 1.0]])
+    wide = width_of([[0.0, 0.0], [3.0, 1.0]])
+    assert square == net.MIN_WIDTH, "a square tissue gets the landscape minimum"
+    assert wide > square, "a wider tissue gets a wider figure"
+    assert width_of([[0.0, 0.0], [100.0, 1.0]]) == theme.MAX_WIDTH
+
+
+def test_a_network_keeps_a_narrower_legend_band(make_spec) -> None:
+    """A network is wide: a small share is room enough for the legend, and the
+    rest goes to the tissue."""
+    from mosna_xy import theme
+    from mosna_xy.figures import network as net
+
+    chart = figures.BUILDERS["network"](network(make_spec))
+    x_axis = next(
+        axis for axis in chart.children if type(axis).__name__ == "Axis" and axis.id == "x"
+    )
+    low, high = x_axis.domain
+    # The fixture spans 0 to 1, padded by 3 % either side.
+    span = 1.06
+    assert high - (1.0 + 0.03) == pytest.approx(span * net.LEGEND_SHARE)
+    assert net.LEGEND_SHARE < theme.LEGEND_SHARE
+
+
+def test_an_embedding_keeps_a_narrow_legend_band_and_its_shape(make_spec) -> None:
+    """Like a network: the legend band is narrow, and the width follows the
+    projection's shape from a landscape minimum."""
+    from mosna_xy import theme
+    from mosna_xy.figures import embedding as emb
+
+    chart = figures.BUILDERS["embedding"](embedding(make_spec))
+    x_axis = next(
+        axis for axis in chart.children if type(axis).__name__ == "Axis" and axis.id == "x"
+    )
+    assert x_axis.domain is not None
+    assert emb.LEGEND_SHARE < theme.LEGEND_SHARE
+    assert chart.width >= emb.MIN_WIDTH
+    assert chart.height == emb.HEIGHT
